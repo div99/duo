@@ -237,6 +237,25 @@ async function shot(cdp, name, { width, height, dark }) {
     const clipText = clipRes.result && clipRes.result.value || '';
     check(done === 'Skopírované' && clipText.startsWith('## Návrh: export do CSV') && !clipText.includes('```duo'), 'kopírovanie: odpoveď agenta v schránke ako Markdown', JSON.stringify({ done, clip: clipText.slice(0, 40), err: clipRes.exceptionDetails && clipRes.exceptionDetails.exception && clipRes.exceptionDetails.exception.description }));
 
+    // Screenshot cez Cmd+V do poľa na písanie.
+    ctrl({ scenario: 'agree' });
+    await cdp.eval(`(async () => {
+      const c = document.createElement('canvas'); c.width = 320; c.height = 200;
+      const g = c.getContext('2d'); g.fillStyle = '#1e1e1e'; g.fillRect(0, 0, 320, 200); g.fillStyle = '#f48771'; g.fillRect(20, 40, 200, 14);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+      const dt = new DataTransfer(); dt.items.add(new File([blob], 'screenshot.png', { type: 'image/png' }));
+      const ta = document.getElementById('ta'); ta.focus();
+      ta.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    })()`);
+    await sleep(800);
+    check(await cdp.eval(`document.querySelectorAll('#att .th img').length === 1 && !document.getElementById('att').hidden && !document.getElementById('send').disabled`), 'Cmd+V: náhľad screenshotu nad textom');
+    await shot(cdp, '10-screenshot-composer', { width: 1280, height: 900 });
+    await cdp.eval(`(() => { const t = document.getElementById('ta'); t.value = 'Čo je na obrázku?'; t.dispatchEvent(new Event('input')); document.getElementById('send').click(); })()`);
+    await sleep(1200);
+    const sent = await cdp.eval(`(() => { const b = [...document.querySelectorAll('.msg.me')].pop(); const img = b.querySelector('.uimgs img'); return { att: document.getElementById('att').hidden, img: !!img && img.naturalWidth === 320, text: b.querySelector('.utxt').textContent }; })()`);
+    check(sent.att && sent.img && sent.text === 'Čo je na obrázku?', 'Cmd+V: obrázok v odoslanej správe, pole sa vyčistilo', JSON.stringify(sent));
+    await waitFor((s) => idle(s));
+
     // Prepínač jazyka SK | EN: prekreslí rozhranie aj staršie správy.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
     await cdp.eval(`document.querySelector('#lang button[data-l="en"]').click()`);

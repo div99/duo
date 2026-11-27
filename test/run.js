@@ -443,6 +443,33 @@ async function setProject() {
     eq((await req('POST', '/api/lang', { lang: 'sk' })).json.lang, 'sk', 'späť slovenčina');
   });
 
+  await test('Screenshot v správe: uloží sa, Codex ho dostane cez --image, Claude cez cestu v texte', async () => {
+    ctrl({ scenario: 'agree' });
+    await reset();
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    eq((await req('POST', '/api/upload', { data: 'data:text/plain;base64,aGk=' })).status, 400, 'iný typ ako obrázok sa odmietne');
+    const up = await req('POST', '/api/upload', { data: png });
+    assert(up.status === 200 && /^[a-f0-9]{24}\.png$/.test(up.json.id), 'nahratie: ' + up.text);
+    const file = path.join(HOME_DIR, 'uploads', up.json.id);
+    assert(fs.existsSync(file), 'súbor v data/uploads');
+    const g = await new Promise((r) => http.get({ host: '127.0.0.1', port: PORT, path: '/uploads/' + up.json.id }, (res) => { res.resume(); r(res); }));
+    eq([g.statusCode, g.headers['content-type']], [200, 'image/png'], 'obrázok sa dá zobraziť');
+    eq((await req('GET', '/uploads/../state.json')).status, 404, 'iné súbory sa cez /uploads nedajú čítať');
+    const before = calls().length;
+    const start = (await state()).messages.length;
+    await req('POST', '/api/message', { text: '', to: ['cl', 'cx'], images: [up.json.id, 'zly.png'] });
+    const s = await waitFor((s) => idle(s) && since(s, start).filter((m) => m.kind === 'agent' && m.status === 'done').length === 2 && s, 8000, 'odpovede');
+    eq(since(s, start)[0].images, [up.json.id], 'správa má obrázok (neplatné id vynechané)');
+    assert(since(s, start)[0].text.length > 0, 'prázdny text s obrázkom dostane predvolený text');
+    const cs = calls().slice(before);
+    const cx = cs.find((c) => c.tool === 'codex');
+    assert(cx.args.includes('--image=' + fs.realpathSync(file)) || cx.args.includes('--image=' + file), 'codex --image: ' + cx.args.join(' '));
+    const cl = cs.find((c) => c.tool === 'claude');
+    assert(cl.args.some((a) => a.startsWith('--add-dir=')) && cl.prompt.includes(file) && cl.prompt.includes('nástrojom Read'), 'claude: prístup k priečinku a cesta vo výzve');
+    await req('POST', '/api/new', {});
+    assert(!fs.existsSync(file), 'Nový chat zmaže obrázky');
+  });
+
   await test('10. Obnovenie stránky a reštart servera: celá história', async () => {
     ctrl({ scenario: 'agree', delay: 500 });
     const s1 = await state();

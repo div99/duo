@@ -14,6 +14,13 @@ const HOST = '127.0.0.1';
 // História sa ukladá v priečinku aplikácie (data/), nie v domovskom priečinku.
 const DUO_HOME = process.env.DUO_HOME || path.join(__dirname, 'data');
 const STATE_FILE = path.join(DUO_HOME, 'state.json');
+// Obrázky vložené do správ (Cmd+V). Mažú sa pri Novom chate.
+const UPLOAD_DIR = path.join(DUO_HOME, 'uploads');
+const IMG_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
+const IMG_NAME = /^[a-f0-9]{24}\.(png|jpg|gif|webp)$/;
+const MAX_IMAGES = 4;
+const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+const imagePath = (id) => path.join(UPLOAD_DIR, id);
 const PUB = path.join(__dirname, 'public');
 const ICON_DIR = path.join(PUB, 'icons');
 const MAX_ROUNDS = 3;
@@ -522,9 +529,12 @@ function claudeActivity(name, input = {}) {
 // Chyby: kľúč (text v jazyku rozhrania) + prípadne surový výstup procesu.
 const NOT_FOUND = { cl: { key: 'notFoundCl' }, cx: { key: 'notFoundCx' } };
 
-function buildArgs(agent, prompt, write, sid) {
+// images: absolútne cesty k obrázkom. Codex ich dostane cez --image, Claude cez prístup k priečinku
+// (cesty sú v texte výzvy a Claude si ich prečíta nástrojom Read).
+function buildArgs(agent, prompt, write, sid, images = []) {
   if (agent === 'cl') {
     const a = ['-p', '--output-format', 'stream-json', '--verbose'];
+    if (images.length) a.push('--add-dir=' + UPLOAD_DIR);
     if (sid) a.push('--resume', sid);
     if (write) a.push('--permission-mode', 'acceptEdits');
     a.push('--allowedTools=' + (write ? CL_WRITE_TOOLS : CL_READ_TOOLS).join(','));
@@ -534,15 +544,25 @@ function buildArgs(agent, prompt, write, sid) {
   }
   const a = ['exec', '--json', '--skip-git-repo-check', '--sandbox', write ? 'workspace-write' : 'read-only'];
   if (sid) a.push('resume', sid);
+  for (const img of images) a.push('--image=' + img);
   a.push(prompt);
   return a;
 }
 
+// Pre Clauda: cesty k priloženým obrázkom na začiatku výzvy.
+function imageNote(paths) {
+  const list = paths.map((x) => '- ' + x).join('\n');
+  return lang() === 'en'
+    ? `The user attached ${paths.length === 1 ? 'an image' : 'images'}. Look at ${paths.length === 1 ? 'it' : 'them'} with the Read tool:\n${list}\n\n`
+    : `Používateľ priložil ${paths.length === 1 ? 'obrázok' : 'obrázky'}. Pozri si ${paths.length === 1 ? 'ho' : 'ich'} nástrojom Read:\n${list}\n\n`;
+}
+
 // Spustí jeden proces. hooks: onText(t), onAct({label, detail}).
-function execCli(agent, prompt, write, hooks) {
+function execCli(agent, prompt, write, hooks, images = []) {
   return new Promise((resolve) => {
     const sid = state.sessions[agent];
-    const args = buildArgs(agent, prompt, write, sid);
+    if (agent === 'cl' && images.length) prompt = imageNote(images) + prompt;
+    const args = buildArgs(agent, prompt, write, sid, images);
     let proc;
     try {
       proc = spawn(BIN[agent], args, { cwd: state.project, env: childEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
@@ -665,11 +685,12 @@ async function runAgent(agent, role, prompt, opts = {}) {
     onLabel: (l) => { msg.label = l; upd(msg); },
   };
 
-  let r = await execCli(agent, prompt, opts.write, hooks);
+  const imgs = (opts.images || []).map(imagePath);
+  let r = await execCli(agent, prompt, opts.write, hooks, imgs);
   // Neplatná relácia: skús raz znova bez --resume.
   if (r.status === 'error' && r.usedSession && r.events === 0 && !String(r.error.key).startsWith('notFound')) {
     state.sessions[agent] = null;
-    r = await execCli(agent, prompt, opts.write, hooks);
+    r = await execCli(agent, prompt, opts.write, hooks, imgs);
   }
 
   const finish = (status, extra = {}) => {
@@ -923,8 +944,8 @@ function finishWf(w) {
 // ---------------------------------------------------------------------------
 // Používateľské akcie
 
-async function onMessage(text, to) {
-  push({ kind: 'user', to, text });
+async function onMessage(text, to, images = []) {
+  push({ kind: 'user', to, text, images });
   stopAuto();
   // Zastav automatické kroky a procesy agentov, ktorým ide nová správa.
   const kills = [];
@@ -943,11 +964,11 @@ async function onMessage(text, to) {
   const inFlow = w && w.step !== 'done' && w.step !== 'proposal' && !w.halted;
   if (inFlow) {
     // Postup čaká na rozhodnutie: odpoveď mimo postupu, karty ostávajú platné.
-    await Promise.all(to.map((a) => runAgent(a, '', P().free({ text }))));
+    await Promise.all(to.map((a) => runAgent(a, '', P().free({ text }), { images })));
     return;
   }
   const dual = to.length === 2;
-  await Promise.all(to.map((a) => runAgent(a, '', P().author({ text, me: a, dual }))));
+  await Promise.all(to.map((a) => runAgent(a, '', P().author({ text, me: a, dual }), { images })));
 }
 
 function onDecision(body) {
@@ -1018,6 +1039,7 @@ async function newChat() {
   state.messages = [];
   state.sessions = { cl: null, cx: null };
   state.wf = null;
+  fs.rmSync(UPLOAD_DIR, { recursive: true, force: true });
   saveNow();
   emit(snapshot());
 }
@@ -1136,11 +1158,11 @@ function send(res, code, body, type = 'application/json; charset=utf-8') {
   res.end(data);
 }
 
-function readBody(req) {
+function readBody(req, limit = 1e6) {
   return new Promise((resolve, reject) => {
     let d = '';
     req.setEncoding('utf8');
-    req.on('data', (c) => { d += c; if (d.length > 1e6) { reject(new Error('too large')); req.destroy(); } });
+    req.on('data', (c) => { d += c; if (d.length > limit) { reject(new Error('too large')); req.destroy(); } });
     req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch { reject(new Error('bad json')); } });
     req.on('error', reject);
   });
@@ -1161,6 +1183,13 @@ async function handler(req, res) {
       const html = fs.readFileSync(path.join(PUB, 'index.html'));
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff' });
       return res.end(html);
+    }
+    if (req.method === 'GET' && p.startsWith('/uploads/')) {
+      const id = p.slice('/uploads/'.length);
+      if (!IMG_NAME.test(id) || !fs.existsSync(imagePath(id))) return send(res, 404, { error: 'not found' });
+      const type = Object.keys(IMG_TYPES).find((k) => id.endsWith('.' + IMG_TYPES[k]));
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'" });
+      return res.end(fs.readFileSync(imagePath(id)));
     }
     if (req.method === 'GET' && /^\/icons\/(claude|codex)\.svg$/.test(p)) {
       const f = path.join(ICON_DIR, path.basename(p));
@@ -1192,17 +1221,29 @@ async function handler(req, res) {
     }
     if (req.method === 'POST') {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'json' });
-      const body = await readBody(req);
+      const body = await readBody(req, p === '/api/upload' ? 15e6 : 1e6);
       if (p === '/api/message') {
-        const text = str(body.text).slice(0, 100000);
         const to = Array.isArray(body.to) ? AGENTS.filter((a) => body.to.includes(a)) : [];
+        const images = Array.isArray(body.images) ? body.images.map(String).filter((id) => IMG_NAME.test(id) && fs.existsSync(imagePath(id))).slice(0, MAX_IMAGES) : [];
+        const text = str(body.text).slice(0, 100000) || (images.length ? (lang() === 'en' ? 'Look at the image.' : 'Pozri sa na obrázok.') : '');
         if (!text || !to.length) return send(res, 400, { error: 'missingText' });
         if (body.project && path.resolve(untilde(str(body.project))) !== state.project) {
           const err = await setProject(body.project);
           if (err) return send(res, 400, { error: err });
         }
-        onMessage(text, to).catch(fail);
+        onMessage(text, to, images).catch(fail);
         return send(res, 200, { ok: true });
+      }
+      if (p === '/api/upload') {
+        const m = /^data:([a-z/]+);base64,(.+)$/s.exec(str(body.data));
+        const ext = m && IMG_TYPES[m[1]];
+        if (!ext) return send(res, 400, { error: 'imageType' });
+        const buf = Buffer.from(m[2], 'base64');
+        if (!buf.length || buf.length > MAX_IMAGE_BYTES) return send(res, 400, { error: 'imageTooBig' });
+        const id = require('crypto').randomBytes(12).toString('hex') + '.' + ext;
+        fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+        fs.writeFileSync(imagePath(id), buf);
+        return send(res, 200, { ok: true, id });
       }
       if (p === '/api/decision') {
         const err = onDecision(body);
