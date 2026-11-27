@@ -224,6 +224,19 @@ async function shot(cdp, name, { width, height, dark }) {
     check(n1 === n2 && n1 > 20, 'obnovenie stránky zobrazí celú históriu', `${n1} → ${n2}`);
     await shot(cdp, '07-cely-chat-desktop-light', { width: 1280, height: 900 });
 
+    // Kopírovanie správy do schránky.
+    await cdp.send('Browser.grantPermissions', { origin: `http://127.0.0.1:${PORT}`, permissions: ['clipboardReadWrite', 'clipboardSanitizedWrite'] });
+    const cpInfo = await cdp.eval(`(() => { const u = document.querySelector('.msg.me .cp'); const a = [...document.querySelectorAll('.ag > .cprow:not([hidden]) .cp')]; return { user: !!u, agents: a.length, hiddenOpacity: getComputedStyle(u).opacity }; })()`);
+    check(cpInfo.user && cpInfo.agents > 3 && cpInfo.hiddenOpacity === '0', 'kopírovanie: tlačidlá pri správach, bez myši skryté', JSON.stringify(cpInfo));
+    // Klik ako používateľ (userGesture), aby prehliadač povolil zápis do schránky.
+    await cdp.send('Page.bringToFront');
+    await cdp.send('Runtime.evaluate', { expression: `[...document.querySelectorAll('.msg')].find(x => x.querySelector('.role')?.textContent === 'Autor').querySelector('.ag > .cprow .cp').click()`, userGesture: true, awaitPromise: true });
+    await sleep(400);
+    const done = await cdp.eval(`[...document.querySelectorAll('.cp.done')].map(b => b.textContent).join('|')`);
+    const clipRes = await cdp.send('Runtime.evaluate', { expression: 'navigator.clipboard.readText()', userGesture: true, awaitPromise: true, returnByValue: true });
+    const clipText = clipRes.result && clipRes.result.value || '';
+    check(done === 'Skopírované' && clipText.startsWith('## Návrh: export do CSV') && !clipText.includes('```duo'), 'kopírovanie: odpoveď agenta v schránke ako Markdown', JSON.stringify({ done, clip: clipText.slice(0, 40), err: clipRes.exceptionDetails && clipRes.exceptionDetails.exception && clipRes.exceptionDetails.exception.description }));
+
     // Prepínač jazyka SK | EN: prekreslí rozhranie aj staršie správy.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
     await cdp.eval(`document.querySelector('#lang button[data-l="en"]').click()`);
