@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+'use strict';
+// Testovacia náhrada za `claude` a `codex`. Vypisuje vzorové JSON udalosti.
+// Prostredie: DUO_FAKE_CTRL (JSON súbor {scenario, delay}) alebo DUO_FAKE_SCENARIO (agree|converge|stuck|invalid),
+// DUO_FAKE_DELAY (ms), DUO_FAKE_LOG (súbor so záznamom volaní).
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+
+const tool = process.argv[2] === 'codex' ? 'codex' : 'claude';
+const args = process.argv.slice(3);
+let ctrl = {};
+try { ctrl = JSON.parse(fs.readFileSync(process.env.DUO_FAKE_CTRL, 'utf8')); } catch { /* predvolené */ }
+const scenario = ctrl.scenario || process.env.DUO_FAKE_SCENARIO || 'agree';
+const delay = Number(ctrl.delay ?? process.env.DUO_FAKE_DELAY) || 0;
+
+if (args.includes('--version')) {
+  console.log(tool === 'claude' ? '9.9.1 (Claude Code)' : 'codex-cli 0.99.0');
+  process.exit(0);
+}
+
+const prompt = args[args.length - 1];
+let write, sid;
+if (tool === 'claude') {
+  write = args.includes('--permission-mode') && args[args.indexOf('--permission-mode') + 1] === 'acceptEdits';
+  sid = args.includes('--resume') ? args[args.indexOf('--resume') + 1] : null;
+} else {
+  write = args[args.indexOf('--sandbox') + 1] === 'workspace-write';
+  sid = args.includes('resume') ? args[args.indexOf('resume') + 1] : null;
+}
+
+const role =
+  /nemala platný blok duo|did not have a valid duo block/.test(prompt) ? 'repair' :
+  /Ak je to úloha pre projekt|If this is a task for the project/.test(prompt) ? 'author' :
+  /v roli POSUDZOVATEĽ|in the role REVIEWER/.test(prompt) ? 'review' :
+  /v roli DISKUSIA|in the role DISCUSSION/.test(prompt) ? 'discuss' :
+  /v roli CODE REVIEWER|in the role CODE REVIEWER/.test(prompt) ? 'codereview' :
+  /posúdil tvoje zmeny|reviewed your changes/.test(prompt) ? 'triage' :
+  /Oprav tieto nálezy|odpovedal na tvoje otázky|Fix these findings|answered your questions/.test(prompt) ? 'fix' :
+  /v roli IMPLEMENTUJÚCI|in the role IMPLEMENTER/.test(prompt) ? 'implement' : 'free';
+
+if (process.env.DUO_FAKE_LOG) {
+  fs.appendFileSync(process.env.DUO_FAKE_LOG, JSON.stringify({ tool, role, write, sid, args: args.slice(0, -1), prompt, cwd: process.cwd() }) + '\n');
+}
+
+if (scenario === 'cxfail' && tool === 'codex' && role === 'author') {
+  process.stderr.write('simulated failure');
+  process.exit(1);
+}
+
+// Pri anglických pokynoch odpovedá po anglicky.
+const EN = /Write in English|in English\.|did not have a valid duo block/.test(prompt);
+// pretty: pekný slovenský obsah pre snímky do README (testy používajú krátke texty).
+const PRETTY = !!ctrl.pretty;
+const L = (sk, en, skPretty) => (EN ? en : PRETTY && skPretty !== undefined ? skPretty : sk);
+
+const duo = (o) => '```duo\n' + JSON.stringify(o) + '\n```';
+const ids = [...prompt.matchAll(/^- (P\d+) /gm)].map((m) => m[1]);
+
+function answer() {
+  switch (role) {
+    case 'author':
+      return { acts: [['Read', { file_path: path.join(process.cwd(), 'src/app.js') }], ['Grep', { pattern: 'export' }]], text: L('## Návrh: export do CSV\n\n- Autor: ' + tool + '\n- Nový endpoint `GET /export`\n- **Stĺpce**: číslo, dátum\n\n| A | B |\n|---|---|\n| 1 | <b>x</b> |', '## Invoice export to CSV\n\n- New endpoint `GET /api/invoices/export?from=&to=`\n- Stream rows from the database into the response\n- **Columns**: number, date, customer, amount, VAT, status\n- Tests for the date filter and an empty result', '## Export faktúr do CSV\n\n- Nový endpoint `GET /api/invoices/export?from=&to=`\n- Riadky z databázy streamovať priamo do odpovede\n- **Stĺpce**: číslo, dátum, odberateľ, suma, DPH, stav\n- Testy pre filter dátumu a prázdny výsledok') };
+    case 'review':
+      if (scenario === 'agree') return { text: L('Návrh je v poriadku.', 'The proposal is fine.') + '\n\n' + duo({ verdict: 'agree', points: [{ id: 'P1', title: 'Endpoint', status: 'agree', position: L('Súhlasím.', 'I agree.') }] }) };
+      if (scenario === 'invalid') return { text: L('Posudok bez platného bloku.', 'Review without a valid block.') + '\n\n```duo\n{"verdict": "disagree", points: [}\n```' };
+      return { text: L('Až na dva body je to v poriadku:', 'It is fine except for two points:', 'Návrh je v poriadku, až na dva body:') + '\n\n' + duo({ verdict: 'disagree', points: [
+        { id: 'P1', title: L('Pamäť', 'Memory'), status: 'disagree', position: L('Treba streamovať.', 'With 184k invoices, the result must be streamed row by row.', 'Pri 184 tis. faktúrach treba výsledok streamovať po riadkoch.') },
+        { id: 'P2', title: L('Formát CSV', 'CSV format'), status: 'disagree', position: L('Oddeľovač ; a BOM.', 'Excel expects the ; delimiter and UTF-8 with BOM.', 'Slovenský Excel čaká oddeľovač ; a UTF-8 s BOM.') },
+        { id: 'P3', title: L('Stĺpce', 'Columns'), status: 'agree', position: L('Súhlasím.', 'I agree.') }] }) };
+    case 'discuss': {
+      let pts;
+      if (scenario === 'stuck') pts = ids.map((id) => ({ id, title: id, status: 'disagree', position: L(`${tool} trvá na svojom (${id}).`, tool === 'claude' ? (id === 'P1' ? 'Keep the simple query, pagination is enough.' : 'Use RFC 4180 with a comma.') : (id === 'P1' ? 'Stream rows with a database cursor.' : 'Default to ; and BOM for Excel.'), tool === 'claude' ? (id === 'P1' ? 'Stačí jednoduchý dotaz so stránkovaním.' : 'Štandard RFC 4180 s čiarkou.') : (id === 'P1' ? 'Streamovať riadky cez kurzor databázy.' : 'Predvolene ; a BOM pre Excel.')) }));
+      else if (tool === 'claude') pts = ids.map((id) => ({ id, title: id, status: id === 'P1' ? 'agree' : 'disagree', position: id === 'P1' ? L('Súhlasím, stream.', 'Agreed, stream it.') : L('Radšej čiarka.', 'A comma is better.') }));
+      else pts = ids.map((id) => ({ id, title: id, status: 'agree', position: L('Kompromis: ; predvolene.', 'Compromise: ; by default.') }));
+      return { acts: [['Read', { file_path: 'README.md' }]], text: duo({ verdict: pts.every((p) => p.status === 'agree') ? 'agree' : 'disagree', points: pts }) };
+    }
+    case 'implement':
+      if (write) fs.writeFileSync(path.join(process.cwd(), 'impl.txt'), 'riadok 1\nriadok 2\n');
+      return { acts: [['Write', { file_path: path.join(process.cwd(), 'impl.txt') }], ['Bash', { command: 'npm test' }]], text: L('Hotovo. Testy: 3 z 3 prešli.', 'Done. The export streams row by row. Tests: 14 of 14 passed.', 'Hotovo. Export streamuje po riadkoch. Testy: 14 z 14 prešlo.') };
+    case 'codereview':
+      return { acts: [['Bash', { command: 'git status' }], ['Bash', { command: 'git diff' }]], text: L('Našiel som 3 veci:', 'I found 3 things:') + '\n\n' + duo({ findings: [
+        { id: 'F1', severity: 'high', file: 'impl.txt', line: 1, title: L('Úvodzovky', 'Quotes in the note field', 'Úvodzovky v poli „poznámka“'), text: L('Chýba escapovanie.', 'A value with ; or a quote breaks the row.', 'Hodnota s ; alebo úvodzovkou rozbije riadok.') },
+        { id: 'F2', severity: 'low', file: 'impl.txt', line: 2, title: L('Názov', 'File name', 'Názov súboru'), text: L('Chýba dátum.', 'The date range is missing.', 'Chýba v ňom rozsah dátumov.') },
+        { id: 'F3', severity: 'medium', file: '', line: 0, title: 'Limit', text: L('Limit 10 000 riadkov.', 'Limit the export to 10,000 rows.', 'Odporúčam obmedziť export na 10 000 riadkov.') }] }) };
+    case 'triage':
+      return { text: duo({ triage: [
+        { id: 'F1', decision: 'fix', reason: L('Relevantné.', 'Relevant – escaping is missing.', 'Relevantné – chýba escapovanie.') },
+        { id: 'F2', decision: 'skip', reason: L('Názov už má dátum.', 'The name already has the period.', 'Názov už obsahuje obdobie.') },
+        { id: 'F3', decision: 'ask', reason: L('V rozpore s dohodou.', 'Conflicts with the agreement – stream without a limit.', 'V rozpore s dohodou – stream bez limitu.'), question: L('Má mať export limit?', 'Codex recommends a 10,000 row limit; we agreed on a stream without a limit. Which one?', 'Codex odporúča limit 10 000 riadkov, dohodli sme sa na streame bez limitu. Ako to má byť?'), options: L(['Bez limitu', 'Limit 10 000'], ['No limit', 'Limit 10,000 rows'], ['Bez limitu', 'Limit 10 000 riadkov']) }] }) };
+    case 'fix':
+      if (write) fs.appendFileSync(path.join(process.cwd(), 'impl.txt'), 'oprava\n');
+      return { acts: [['Edit', { file_path: path.join(process.cwd(), 'impl.txt') }]], text: L('Opravené F1. Testy prešli.', 'Fixed F1 (RFC 4180 escaping, test added). Tests: 15 of 15 passed.', 'Opravené F1 (escapovanie podľa RFC 4180, pridaný test). Testy: 15 z 15 prešlo.') };
+    case 'repair':
+      return { text: scenario === 'invalid' ? L('Stále bez bloku.', 'Still no block.') : duo({ verdict: 'agree', points: [] }) };
+    default:
+      return { text: L('Odpoveď na voľnú správu.', 'Answer to a free message.') };
+  }
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
+
+(async () => {
+  const a = answer();
+  const session = sid || crypto.randomUUID();
+  if (tool === 'claude') {
+    out({ type: 'system', subtype: 'init', session_id: session, tools: [] });
+    for (const [name, input] of a.acts || []) {
+      await sleep(delay);
+      out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name, input }] }, session_id: session });
+      out({ type: 'user', message: { content: [{ type: 'tool_result', content: 'ok' }] } });
+    }
+    await sleep(delay);
+    out({ type: 'assistant', message: { content: [{ type: 'text', text: a.text }] }, session_id: session });
+    out({ type: 'rate_limit_event' });
+    out({ type: 'result', subtype: 'success', is_error: false, result: a.text, session_id: session });
+  } else {
+    out({ type: 'thread.started', thread_id: session });
+    out({ type: 'item.completed', item: { id: 'w', type: 'error', message: 'deprecated config warning' } });
+    out({ type: 'turn.started' });
+    for (const [name, input] of a.acts || []) {
+      await sleep(delay);
+      if (name === 'Write' || name === 'Edit') {
+        out({ type: 'item.completed', item: { id: 'f', type: 'file_change', changes: [{ path: input.file_path, kind: name === 'Write' ? 'add' : 'update' }], status: 'completed' } });
+      } else {
+        const cmd = name === 'Bash' ? input.command : name === 'Read' ? 'cat ' + input.file_path : 'rg ' + input.pattern;
+        out({ type: 'item.started', item: { id: 'c', type: 'command_execution', command: `/bin/zsh -lc '${cmd}'`, status: 'in_progress' } });
+        out({ type: 'item.completed', item: { id: 'c', type: 'command_execution', command: `/bin/zsh -lc '${cmd}'`, aggregated_output: '', exit_code: 0, status: 'completed' } });
+      }
+    }
+    await sleep(delay);
+    out({ type: 'item.completed', item: { id: 'm', type: 'agent_message', text: a.text } });
+    out({ type: 'turn.completed', usage: {} });
+  }
+})();

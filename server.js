@@ -1,0 +1,1276 @@
+'use strict';
+// DUO – jeden chat pre Claude Code CLI a Codex CLI.
+// Iba štandardná knižnica Node.js (18+).
+
+const http = require('http');
+const https = require('https');
+const fs = require('fs');
+const path = require('path');
+const os = require('os');
+const { spawn, execFile } = require('child_process');
+
+const PORT = Number(process.env.DUO_PORT) || 4545;
+const HOST = '127.0.0.1';
+// História sa ukladá v priečinku aplikácie (data/), nie v domovskom priečinku.
+const DUO_HOME = process.env.DUO_HOME || path.join(__dirname, 'data');
+const STATE_FILE = path.join(DUO_HOME, 'state.json');
+const PUB = path.join(__dirname, 'public');
+const ICON_DIR = path.join(PUB, 'icons');
+const MAX_ROUNDS = 3;
+
+const NAME = { cl: 'Claude', cx: 'Codex' };
+const BIN = { cl: 'claude', cx: 'codex' };
+const AGENTS = ['cl', 'cx'];
+const other = (a) => (a === 'cl' ? 'cx' : 'cl');
+
+const ICON_SOURCES = {
+  claude: 'https://cdn.simpleicons.org/claude/ffffff',
+  codex: 'https://cdn.jsdelivr.net/npm/simple-icons@v11/icons/openai.svg',
+};
+
+// Nástroje pre Claude. Iba implementujúci dostane právo upravovať súbory.
+const CL_READ_TOOLS = ['Read', 'Grep', 'Glob', 'LS', 'Bash(git diff:*)', 'Bash(git status:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(ls:*)'];
+const CL_WRITE_TOOLS = [...CL_READ_TOOLS, 'Edit', 'MultiEdit', 'Write', 'Bash(npm test:*)', 'Bash(npm run:*)', 'Bash(node --test:*)', 'Bash(mkdir:*)'];
+const CL_DENY_WHEN_READONLY = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
+
+// ---------------------------------------------------------------------------
+// Prostredie podprocesov
+
+function childEnv() {
+  const env = { ...process.env };
+  // API kľúč v prostredí by prepísal prihlásenie cez predplatné.
+  delete env.ANTHROPIC_API_KEY;
+  delete env.ANTHROPIC_AUTH_TOKEN;
+  delete env.CLAUDECODE;
+  delete env.CLAUDE_CODE_ENTRYPOINT;
+  env.NO_COLOR = '1';
+  const h = os.homedir();
+  const extra = [path.join(h, '.local/bin'), path.join(h, '.claude/local'), path.join(h, '.npm-global/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
+  const parts = (env.PATH || '/usr/bin:/bin:/usr/sbin:/sbin').split(':').filter(Boolean);
+  for (const d of extra) if (!parts.includes(d)) parts.push(d);
+  if (process.env.DUO_BIN_DIR) parts.unshift(process.env.DUO_BIN_DIR);
+  env.PATH = parts.join(':');
+  return env;
+}
+
+const tilde = (p) => {
+  const h = os.homedir();
+  return p === h ? '~' : p.startsWith(h + '/') ? '~' + p.slice(h.length) : p;
+};
+const untilde = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
+
+// ---------------------------------------------------------------------------
+// Stav
+
+let state = {
+  v: 1,
+  seq: 0,
+  project: os.homedir(),
+  lang: 'sk',
+  sessions: { cl: null, cx: null },
+  messages: [],
+  wf: null,
+};
+const LANGS = ['sk', 'en'];
+const lang = () => (state.lang === 'en' ? 'en' : 'sk');
+
+function loadState() {
+  try {
+    const s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
+    if (s && Array.isArray(s.messages)) state = { ...state, ...s };
+  } catch { /* nový stav */ }
+  // Procesy po reštarte servera už nebežia.
+  let changed = false;
+  for (const m of state.messages) {
+    if (m.kind === 'agent' && m.status === 'running') { m.status = 'stopped'; changed = true; }
+  }
+  if (state.wf && !state.wf.waiting && state.wf.step !== 'done') state.wf.halted = true;
+  if (changed) saveNow();
+}
+
+let saveTimer = null;
+function saveNow() {
+  clearTimeout(saveTimer); saveTimer = null;
+  try {
+    fs.mkdirSync(DUO_HOME, { recursive: true });
+    const tmp = STATE_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(state));
+    fs.renameSync(tmp, STATE_FILE);
+  } catch (e) { process.stderr.write('DUO: stav sa nepodarilo uložiť: ' + e.message + '\n'); }
+}
+function save() { if (!saveTimer) saveTimer = setTimeout(saveNow, 200); }
+
+// ---------------------------------------------------------------------------
+// Server-Sent Events
+
+const clients = new Set();
+function emit(ev) {
+  const data = `data: ${JSON.stringify(ev)}\n\n`;
+  for (const res of clients) res.write(data);
+}
+
+const STEP_INDEX = { proposal: 0, review: 1, discussion: 2, decision: 3, implement: 3, codereview: 4, triage: 5, fix: 5, done: 6 };
+function wfView() {
+  const w = state.wf;
+  // Fázy sa zobrazia až pri posúdení. Samotná prvá správa je obyčajný rozhovor.
+  if (!w || w.step === 'proposal') return { active: false, step: -1 };
+  return { active: true, step: STEP_INDEX[w.step] ?? -1, done: w.step === 'done', halted: !!w.halted };
+}
+function emitWf() { emit({ t: 'wf', wf: wfView() }); save(); }
+
+const running = { cl: null, cx: null };
+const busyView = () => ({ cl: !!running.cl, cx: !!running.cx });
+function emitBusy() { emit({ t: 'busy', busy: busyView() }); }
+
+function icons() {
+  const r = {};
+  for (const [k, a] of [['claude', 'cl'], ['codex', 'cx']]) {
+    r[a] = fs.existsSync(path.join(ICON_DIR, k + '.svg')) ? `/icons/${k}.svg` : null;
+  }
+  return r;
+}
+
+function snapshot() {
+  return {
+    t: 'state',
+    project: state.project,
+    projectLabel: tilde(state.project),
+    lang: state.lang,
+    messages: state.messages,
+    wf: wfView(),
+    busy: busyView(),
+    icons: icons(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Správy v chate
+
+const newId = () => 'm' + (++state.seq).toString(36);
+
+function push(m) {
+  m.id = newId();
+  m.ts = Date.now();
+  state.messages.push(m);
+  emit({ t: 'msg', m });
+  save();
+  return m;
+}
+function upd(m) { emit({ t: 'msg', m }); save(); }
+// Systémové hlásenie: kľúč a parametre, text skladá rozhranie v zvolenom jazyku.
+function sys(key, params = {}) { return push({ kind: 'sys', key, params }); }
+const findMsg = (id) => state.messages.find((m) => m.id === id);
+
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// Bloky duo
+
+const FMT = {
+  points: '```duo\n{"verdict":"agree|disagree","points":[{"id":"P1","title":"...","status":"agree|disagree","position":"..."}]}\n```',
+  findings: '```duo\n{"findings":[{"id":"F1","severity":"high|medium|low","file":"...","line":0,"title":"...","text":"..."}]}\n```',
+  triage: '```duo\n{"triage":[{"id":"F1","decision":"fix|ask|skip","reason":"...","question":"...","options":["...","..."]}]}\n```',
+};
+
+function stripDuo(text) {
+  return String(text || '')
+    .replace(/```duo[^\n]*\n[\s\S]*?```/g, '')
+    .replace(/```duo[\s\S]*$/, '')
+    .trim();
+}
+
+const str = (v) => (v == null ? '' : String(v)).trim();
+
+function parseDuo(text, kind) {
+  const src = String(text || '');
+  let body = null;
+  const re = /```duo[^\n]*\n([\s\S]*?)```/g;
+  let m;
+  while ((m = re.exec(src))) body = m[1];
+  if (body == null) return null;
+  let o;
+  try { o = JSON.parse(body.trim()); } catch { return null; }
+  if (!o || typeof o !== 'object') return null;
+
+  if (kind === 'points') {
+    if (!Array.isArray(o.points)) return null;
+    const points = [];
+    for (const p of o.points) {
+      if (!p || typeof p !== 'object' || !str(p.id)) return null;
+      const st = str(p.status).toLowerCase();
+      if (st !== 'agree' && st !== 'disagree') return null;
+      points.push({ id: str(p.id), title: str(p.title), status: st, position: str(p.position) });
+    }
+    const verdict = str(o.verdict).toLowerCase() === 'agree' ? 'agree' : 'disagree';
+    return { verdict, points };
+  }
+  if (kind === 'findings') {
+    if (!Array.isArray(o.findings)) return null;
+    const findings = [];
+    for (const f of o.findings) {
+      if (!f || typeof f !== 'object' || !str(f.id)) return null;
+      let sev = str(f.severity).toLowerCase();
+      if (!['high', 'medium', 'low'].includes(sev)) sev = 'medium';
+      findings.push({ id: str(f.id), severity: sev, file: str(f.file), line: Number(f.line) || 0, title: str(f.title), text: str(f.text) });
+    }
+    return { findings };
+  }
+  if (kind === 'triage') {
+    if (!Array.isArray(o.triage)) return null;
+    const triage = [];
+    for (const t of o.triage) {
+      if (!t || typeof t !== 'object' || !str(t.id)) return null;
+      const d = str(t.decision).toLowerCase();
+      if (!['fix', 'ask', 'skip'].includes(d)) return null;
+      const options = Array.isArray(t.options) ? t.options.map(str).filter(Boolean).slice(0, 4) : [];
+      triage.push({ id: str(t.id), decision: d, reason: str(t.reason), question: str(t.question), options });
+    }
+    return { triage };
+  }
+  return null;
+}
+
+
+function pointItems(points, titles = {}) {
+  return points.map((p) => ({ id: p.id, title: titles[p.id] || p.title || p.id, text: p.position, chip: p.status === 'agree' ? 'ok' : 'no' }));
+}
+function findingItems(findings) {
+  return findings.map((f) => {
+    const loc = f.file ? f.file + (f.line ? ':' + f.line : '') : '';
+    const title = f.title || f.text;
+    const detail = f.title ? f.text : '';
+    return { id: f.id, title, text: [loc, detail].filter(Boolean).join(' – '), chip: 'sev:' + f.severity };
+  });
+}
+function triageItems(triage) {
+  return triage.map((t) => ({ id: t.id, title: '', titleKey: 'tri:' + t.decision, text: t.reason || t.question, chip: 'tri:' + t.decision }));
+}
+
+// ---------------------------------------------------------------------------
+// Šablóny výziev (slovenské a anglické; agent odpovedá v jazyku aplikácie)
+
+const quote = (t) => `"""\n${String(t || '').trim()}\n"""`;
+const blockRule = (kind) =>
+  `Odpoveď ukonči presne jedným blokom typu duo s platným JSON v tomto formáte:\n\n${FMT[kind]}\n\nBlok daj úplne na koniec odpovede. Za blok nič nepíš.`;
+const blockRuleEn = (kind) =>
+  `End your answer with exactly one block of type duo with valid JSON in this format:\n\n${FMT[kind]}\n\nPut the block at the very end of the answer. Write nothing after it.`;
+
+// Výsledok bodu pre implementujúceho: dohoda z diskusie alebo rozhodnutie používateľa.
+function pointResult(p, w, en) {
+  const d = p.userDecision;
+  if (d && d.by === 'own') return en ? `user's decision: ${d.text}` : `rozhodnutie používateľa: ${d.text}`;
+  if (d) return en ? `user's decision – as agent ${NAME[d.by]} proposed: ${p.pos[d.by] || ''}` : `rozhodnutie používateľa – podľa agenta ${NAME[d.by]}: ${p.pos[d.by] || ''}`;
+  return p.final || p.pos[w.reviewer] || '';
+}
+
+const PROMPTS_SK = {
+  author: ({ text, me, dual }) =>
+    `Používateľ ti píše cez aplikáciu DUO:
+${quote(text)}
+${dual ? `\nRovnakú správu dostal aj druhý agent (${NAME[other(me)]}). Pracujte nezávisle, jeho odpoveď nevidíš.\n` : ''}
+Ak je to otázka alebo bežný rozhovor, odpovedz priamo a stručne. Nevymýšľaj úlohu pre projekt.
+Ak je to úloha pre projekt v aktuálnom priečinku, preskúmaj projekt a napíš stručný a konkrétny návrh riešenia v Markdowne: čo sa zmení, v ktorých súboroch a ako sa to otestuje. Nepíš celý kód. Používateľ môže tvoj návrh dať posúdiť druhému agentovi (${NAME[other(me)]}).
+Teraz iba čítaj, nič nemeň. Ak v tejto konverzácii už máš predchádzajúci návrh, uprav ho podľa novej správy.
+Nepíš svoju rolu ani nadpis typu „Návrh“. Píš po slovensky.`,
+
+  review: ({ text, proposal, author, dual }) =>
+    `Si v aplikácii DUO v roli POSUDZOVATEĽ. Agent ${NAME[author]} napísal tento návrh:
+${quote(proposal)}
+${dual ? `\nK tej istej úlohe si predtým napísal aj vlastný návrh (máš ho v tejto konverzácii). Ak je tvoje riešenie v niečom lepšie, uveď to ako bod so statusom "disagree".\n` : ''}
+Používateľ k tomu píše:
+${quote(text)}
+
+Posúď návrh a over ho v kóde projektu. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
+Rozdeľ posudok na body P1, P2, … Každý bod má krátky názov ("title").
+Pre každý bod daj "status": "agree", ak s danou časťou návrhu súhlasíš, alebo "disagree", ak ju spochybňuješ.
+Do "position" napíš krátke vysvetlenie. Pri nesúhlase napíš aj svoje riešenie.
+"verdict" je "agree" iba vtedy, keď žiadny bod nemá status "disagree".
+Píš po slovensky.
+
+${blockRule('points')}`,
+
+  discuss: ({ me, round, points }) => {
+    const o = NAME[other(me)];
+    return `Si v aplikácii DUO v roli DISKUSIA. Kolo ${round} z ${MAX_ROUNDS}.
+Diskutujeme iba o týchto sporných bodoch. Celý návrh znova neriešime.
+
+${points.map((p) => `- ${p.id} „${p.title}“ – stanovisko agenta ${o}: ${p.pos || '(bez stanoviska)'}`).join('\n')}
+
+Ku každému bodu odpovedz raz.
+- "status": "agree" znamená, že prijímaš stanovisko agenta ${o}. Bod sa tým uzavrie.
+- "status": "disagree" znamená, že trváš na inom riešení. Do "position" napíš svoje riešenie a krátky dôvod.
+Hľadaj rozumný kompromis. Buď stručný. Iba čítaj, nič nemeň.
+Do bloku daj iba body ${points.map((p) => p.id).join(', ')}. Píš po slovensky.
+
+${blockRule('points')}`;
+  },
+
+  implement: ({ w }) => {
+    const lines = w.points.map((p) => `- ${p.id} „${p.title}“: ${pointResult(p, w, false)}`);
+    return `Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Teraz máš povolenie upravovať súbory v priečinku projektu.
+
+Dohodnutý návrh (autor: ${NAME[w.author]}):
+${quote(w.proposal)}
+${lines.length ? `\nVýsledok posúdenia a diskusie (má prednosť pred návrhom):\n${lines.join('\n')}\n` : ''}
+Implementuj dohodnutý návrh. Nerob nič navyše.
+Ak projekt má testy, spusti ich.
+Na konci napíš krátko, čo si zmenil, a výsledok testov. Píš po slovensky.`;
+  },
+
+  codereview: ({ w }) =>
+    `Si v aplikácii DUO v roli CODE REVIEWER. Agent ${NAME[w.implementer]} práve implementoval tento dohodnutý návrh:
+${quote(w.proposal)}
+
+Spusti v priečinku projektu príkazy git status a git diff a skontroluj zmeny.
+Hľadaj chyby, chýbajúce prípady a rozpory s návrhom. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
+Každý nález je jedna položka F1, F2, … s krátkym názvom ("title") a vysvetlením ("text").
+Ak nemáš žiadny nález, daj prázdny zoznam "findings". Píš po slovensky.
+
+${blockRule('findings')}`,
+
+  triage: ({ w }) =>
+    `Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Agent ${NAME[other(w.implementer)]} posúdil tvoje zmeny a našiel toto:
+
+${w.findings.map((f) => `- ${f.id} [${f.severity}] ${f.file ? f.file + (f.line ? ':' + f.line : '') + ' – ' : ''}${f.title ? f.title + ': ' : ''}${f.text}`).join('\n')}
+
+Posúď každý nález. Zatiaľ nič nemeň.
+- "fix": nález je relevantný a opravíš ho.
+- "ask": nález je v rozpore s dohodnutým návrhom alebo nie je jasný. Do "question" napíš otázku pre používateľa a do "options" 2 až 3 krátke možnosti odpovede.
+- "skip": nález nie je relevantný. Do "reason" napíš prečo.
+Buď stručný. Píš po slovensky.
+
+${blockRule('triage')}`,
+
+  fix: ({ w }) => {
+    const byId = Object.fromEntries(w.findings.map((f) => [f.id, f]));
+    const fixes = w.triage.filter((t) => t.decision === 'fix').map((t) => `- ${t.id}: ${byId[t.id] ? (byId[t.id].title ? byId[t.id].title + ' – ' : '') + byId[t.id].text : t.reason}`);
+    const answers = w.triage.filter((t) => t.decision === 'ask').map((t) => `- ${t.id}: otázka „${t.question || t.reason}“ – odpoveď používateľa: ${t.answer || '(bez odpovede)'}`);
+    return `Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Teraz máš povolenie upravovať súbory v priečinku projektu.
+${fixes.length ? `\nOprav tieto nálezy:\n${fixes.join('\n')}\n` : ''}${answers.length ? `\nPoužívateľ odpovedal na tvoje otázky. Postupuj podľa odpovedí:\n${answers.join('\n')}\n` : ''}
+Nálezy, ktoré si preskočil, neopravuj. Nerob nič navyše.
+Ak projekt má testy, spusti ich.
+Na konci napíš krátko, čo si zmenil, a výsledok testov. Píš po slovensky.`;
+  },
+
+  repair: (kind) =>
+    `Tvoja posledná odpoveď nemala platný blok duo. Pošli znova iba blok typu duo s platným JSON v tomto formáte, bez ďalšieho textu:\n\n${FMT[kind]}`,
+
+  free: ({ text }) =>
+    `Používateľ ti píše cez aplikáciu DUO. Teraz máš iba právo čítať súbory. Odpovedz stručne a po slovensky.\n\n${text}`,
+};
+
+const PROMPTS_EN = {
+  author: ({ text, me, dual }) =>
+    `The user writes to you through the DUO app:
+${quote(text)}
+${dual ? `\nThe other agent (${NAME[other(me)]}) got the same message. Work independently; you cannot see its answer.\n` : ''}
+If this is a question or a casual conversation, answer directly and briefly. Do not invent a task for the project.
+If this is a task for the project in the current folder, explore the project and write a short, specific proposal in Markdown: what will change, in which files, and how it will be tested. Do not write the full code. The user may ask the other agent (${NAME[other(me)]}) to review your proposal.
+For now, only read – do not change anything. If you already made an earlier proposal in this conversation, update it according to the new message.
+Do not state your role and do not use a heading like "Proposal". Write in English.`,
+
+  review: ({ text, proposal, author, dual }) =>
+    `You are in the DUO app in the role REVIEWER. The agent ${NAME[author]} wrote this proposal:
+${quote(proposal)}
+${dual ? `\nYou also wrote your own proposal for the same task earlier (it is in this conversation). If your solution is better in some way, give it as a point with the status "disagree".\n` : ''}
+The user adds:
+${quote(text)}
+
+Review the proposal and verify it against the project code. Only read – do not change anything. Be brief and specific.
+Split the review into points P1, P2, … Each point has a short name ("title").
+For each point set "status": "agree" if you agree with that part of the proposal, or "disagree" if you dispute it.
+In "position" write a short explanation. When you disagree, also give your solution.
+"verdict" is "agree" only when no point has the status "disagree".
+Write in English.
+
+${blockRuleEn('points')}`,
+
+  discuss: ({ me, round, points }) => {
+    const o = NAME[other(me)];
+    return `You are in the DUO app in the role DISCUSSION. Round ${round} of ${MAX_ROUNDS}.
+We discuss only these disputed points. We do not discuss the whole proposal again.
+
+${points.map((p) => `- ${p.id} "${p.title}" – position of agent ${o}: ${p.pos || '(no position)'}`).join('\n')}
+
+Reply to each point once.
+- "status": "agree" means that you accept the position of agent ${o}. This closes the point.
+- "status": "disagree" means that you insist on a different solution. In "position" write your solution and a short reason.
+Look for a reasonable compromise. Be brief. Only read – do not change anything.
+Put only the points ${points.map((p) => p.id).join(', ')} in the block. Write in English.
+
+${blockRuleEn('points')}`;
+  },
+
+  implement: ({ w }) => {
+    const lines = w.points.map((p) => `- ${p.id} "${p.title}": ${pointResult(p, w, true)}`);
+    return `You are in the DUO app in the role IMPLEMENTER. You now have permission to edit files in the project folder.
+
+Agreed proposal (author: ${NAME[w.author]}):
+${quote(w.proposal)}
+${lines.length ? `\nResult of the review and discussion (takes priority over the proposal):\n${lines.join('\n')}\n` : ''}
+Implement the agreed proposal. Do nothing extra.
+If the project has tests, run them.
+At the end, write briefly what you changed and the test result. Write in English.`;
+  },
+
+  codereview: ({ w }) =>
+    `You are in the DUO app in the role CODE REVIEWER. The agent ${NAME[w.implementer]} has just implemented this agreed proposal:
+${quote(w.proposal)}
+
+Run git status and git diff in the project folder and check the changes.
+Look for bugs, missing cases and conflicts with the proposal. Only read – do not change anything. Be brief and specific.
+Each finding is one item F1, F2, … with a short name ("title") and an explanation ("text").
+If you have no findings, give an empty "findings" list. Write in English.
+
+${blockRuleEn('findings')}`,
+
+  triage: ({ w }) =>
+    `You are in the DUO app in the role IMPLEMENTER. The agent ${NAME[other(w.implementer)]} reviewed your changes and found this:
+
+${w.findings.map((f) => `- ${f.id} [${f.severity}] ${f.file ? f.file + (f.line ? ':' + f.line : '') + ' – ' : ''}${f.title ? f.title + ': ' : ''}${f.text}`).join('\n')}
+
+Assess each finding. Do not change anything yet.
+- "fix": the finding is relevant and you will fix it.
+- "ask": the finding conflicts with the agreed proposal or is not clear. In "question" write a question for the user and in "options" 2 to 3 short answer options.
+- "skip": the finding is not relevant. In "reason" write why.
+Be brief. Write in English.
+
+${blockRuleEn('triage')}`,
+
+  fix: ({ w }) => {
+    const byId = Object.fromEntries(w.findings.map((f) => [f.id, f]));
+    const fixes = w.triage.filter((t) => t.decision === 'fix').map((t) => `- ${t.id}: ${byId[t.id] ? (byId[t.id].title ? byId[t.id].title + ' – ' : '') + byId[t.id].text : t.reason}`);
+    const answers = w.triage.filter((t) => t.decision === 'ask').map((t) => `- ${t.id}: question "${t.question || t.reason}" – user's answer: ${t.answer || '(no answer)'}`);
+    return `You are in the DUO app in the role IMPLEMENTER. You now have permission to edit files in the project folder.
+${fixes.length ? `\nFix these findings:\n${fixes.join('\n')}\n` : ''}${answers.length ? `\nThe user answered your questions. Follow the answers:\n${answers.join('\n')}\n` : ''}
+Do not fix the findings you skipped. Do nothing extra.
+If the project has tests, run them.
+At the end, write briefly what you changed and the test result. Write in English.`;
+  },
+
+  repair: (kind) =>
+    `Your last answer did not have a valid duo block. Send only the block of type duo with valid JSON in this format again, with no other text:\n\n${FMT[kind]}`,
+
+  free: ({ text }) =>
+    `The user writes to you through the DUO app. You can only read files now. Answer briefly, in English.\n\n${text}`,
+};
+
+const PROMPTS = { sk: PROMPTS_SK, en: PROMPTS_EN };
+// Výzvy v aktuálnom jazyku aplikácie.
+const P = () => PROMPTS[lang()];
+
+// ---------------------------------------------------------------------------
+// Preklad aktivít
+
+let realProject = { from: null, to: null };
+function rel(p) {
+  if (!p) return '';
+  const s = String(p);
+  if (realProject.from !== state.project) {
+    let r = state.project;
+    try { r = fs.realpathSync(state.project); } catch { /* ponechaj */ }
+    realProject = { from: state.project, to: r };
+  }
+  for (const base of [state.project, realProject.to]) {
+    const b = base.endsWith('/') ? base : base + '/';
+    if (s.startsWith(b)) return s.slice(b.length);
+  }
+  return tilde(s);
+}
+const cut = (s, n = 160) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+// Spúšťanie testov: iba skutočné príkazy testovacích nástrojov, nie názvy súborov ako math.test.js.
+const TEST_RE = /(^|[;&|]\s*)((npm|pnpm|yarn|bun)\s+(run\s+)?test\b|node\s+--test\b|npx\s+(jest|vitest|mocha)\b|(jest|vitest|pytest|mocha|phpunit|rspec)\b|go\s+test\b|cargo\s+test\b|python3?\s+-m\s+(pytest|unittest)\b)/;
+
+function commandActivity(cmd) {
+  let c = String(cmd || '').trim();
+  const m = c.match(/^(?:\/bin\/|\/usr\/bin\/)?(?:ba|z)?sh\s+-l?c\s+(['"])([\s\S]*)\1$/);
+  if (m) c = m[2];
+  let label = 'running';
+  if (/^(cat|sed\s+-n|head|tail|nl|bat|less|wc)\b/.test(c)) label = 'reading';
+  else if (/^(rg|grep|find|fd|ls|tree|git\s+ls-files)\b/.test(c)) label = 'searching';
+  else if (TEST_RE.test(c)) label = 'testing';
+  return { label, detail: '$ ' + cut(c, 200) };
+}
+
+function claudeActivity(name, input = {}) {
+  switch (name) {
+    case 'Read': return { label: 'reading', detail: 'read ' + rel(input.file_path) };
+    case 'Grep': return { label: 'searching', detail: `grep "${cut(input.pattern, 80)}"${input.path ? ' ' + rel(input.path) : ''}` };
+    case 'Glob': return { label: 'searching', detail: 'glob ' + cut(input.pattern, 80) };
+    case 'LS': return { label: 'searching', detail: 'ls ' + rel(input.path) };
+    case 'Bash': return commandActivity(input.command);
+    case 'Edit': case 'MultiEdit': case 'NotebookEdit': return { label: 'editing', detail: 'edit ' + rel(input.file_path || input.notebook_path) };
+    case 'Write': return { label: 'creating', detail: 'write ' + rel(input.file_path) };
+    case 'WebFetch': return { label: 'readingWeb', detail: 'fetch ' + cut(input.url, 120) };
+    case 'WebSearch': return { label: 'searchingWeb', detail: 'search ' + cut(input.query, 120) };
+    case 'TodoWrite': return { label: 'planning', detail: 'todo' };
+    case 'Task': case 'Agent': return { label: 'delegating', detail: 'task ' + cut(input.description, 120) };
+    default: return { label: 'working', detail: cut(name, 80) };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Spustenie CLI
+
+// Chyby: kľúč (text v jazyku rozhrania) + prípadne surový výstup procesu.
+const NOT_FOUND = { cl: { key: 'notFoundCl' }, cx: { key: 'notFoundCx' } };
+
+function buildArgs(agent, prompt, write, sid) {
+  if (agent === 'cl') {
+    const a = ['-p', '--output-format', 'stream-json', '--verbose'];
+    if (sid) a.push('--resume', sid);
+    if (write) a.push('--permission-mode', 'acceptEdits');
+    a.push('--allowedTools=' + (write ? CL_WRITE_TOOLS : CL_READ_TOOLS).join(','));
+    if (!write) a.push('--disallowedTools=' + CL_DENY_WHEN_READONLY.join(','));
+    a.push(prompt);
+    return a;
+  }
+  const a = ['exec', '--json', '--skip-git-repo-check', '--sandbox', write ? 'workspace-write' : 'read-only'];
+  if (sid) a.push('resume', sid);
+  a.push(prompt);
+  return a;
+}
+
+// Spustí jeden proces. hooks: onText(t), onAct({label, detail}).
+function execCli(agent, prompt, write, hooks) {
+  return new Promise((resolve) => {
+    const sid = state.sessions[agent];
+    const args = buildArgs(agent, prompt, write, sid);
+    let proc;
+    try {
+      proc = spawn(BIN[agent], args, { cwd: state.project, env: childEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    } catch (e) {
+      return resolve({ status: 'error', error: e.code === 'ENOENT' ? NOT_FOUND[agent] : { key: 'spawnFail', raw: e.message }, texts: [] });
+    }
+    const run = { proc, stopped: false, agent };
+    run.done = new Promise((r) => { run.finish = r; });
+    running[agent] = run;
+    emitBusy();
+
+    const texts = [];
+    let finalText = null;
+    let error = null;
+    let softError = null;
+    let completed = false;
+    let events = 0;
+    let stderr = '';
+    let buf = '';
+    let settled = false;
+
+    const handle = (ev) => {
+      events++;
+      if (agent === 'cl') {
+        if (ev.type === 'system' && ev.subtype === 'init' && ev.session_id) state.sessions.cl = ev.session_id;
+        else if (ev.type === 'assistant' && ev.message && Array.isArray(ev.message.content)) {
+          for (const b of ev.message.content) {
+            if (b.type === 'text' && b.text && b.text.trim()) { texts.push(b.text); hooks.onText(b.text); }
+            else if (b.type === 'tool_use') hooks.onAct(claudeActivity(b.name, b.input || {}));
+          }
+        } else if (ev.type === 'result') {
+          if (ev.session_id) state.sessions.cl = ev.session_id;
+          completed = true;
+          if (ev.is_error) error = { key: 'agentError', params: { a: 'cl' }, raw: str(ev.result) };
+          else finalText = typeof ev.result === 'string' ? ev.result : null;
+        }
+      } else {
+        if (ev.type === 'thread.started' && ev.thread_id) state.sessions.cx = ev.thread_id;
+        else if ((ev.type === 'item.started' || ev.type === 'item.completed') && ev.item) {
+          const it = ev.item;
+          if (ev.type === 'item.completed' && it.type === 'agent_message' && str(it.text)) { texts.push(it.text); hooks.onText(it.text); }
+          else if (it.type === 'command_execution') {
+            if (ev.type === 'item.started') hooks.onLabel(commandActivity(it.command).label);
+            else hooks.onAct(commandActivity(it.command));
+          } else if (ev.type === 'item.completed' && it.type === 'file_change' && Array.isArray(it.changes)) {
+            for (const ch of it.changes) {
+              const add = ch.kind === 'add';
+              hooks.onAct({ label: add ? 'creating' : 'editing', detail: (add ? 'write ' : 'edit ') + rel(ch.path) + (ch.kind === 'delete' ? ' (deleted)' : '') });
+            }
+          }
+        } else if (ev.type === 'turn.completed') completed = true;
+        else if (ev.type === 'turn.failed') error = { key: 'agentError', params: { a: 'cx' }, raw: str(ev.error && ev.error.message) };
+        else if (ev.type === 'error') softError = str(ev.message) || softError;
+      }
+    };
+
+    proc.stdout.setEncoding('utf8');
+    proc.stdout.on('data', (d) => {
+      buf += d;
+      let i;
+      while ((i = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, i).trim();
+        buf = buf.slice(i + 1);
+        if (!line) continue;
+        let ev;
+        try { ev = JSON.parse(line); } catch { continue; }
+        try { handle(ev); } catch (e) { process.stderr.write('DUO: udalosť: ' + e.message + '\n'); }
+      }
+    });
+    proc.stderr.setEncoding('utf8');
+    proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-8000); });
+
+    const end = (r) => {
+      if (settled) return;
+      settled = true;
+      if (running[agent] === run) running[agent] = null;
+      emitBusy();
+      save();
+      run.finish();
+      resolve({ ...r, texts, events, usedSession: !!sid });
+    };
+
+    proc.on('error', (e) => {
+      end({ status: 'error', error: e.code === 'ENOENT' ? NOT_FOUND[agent] : { key: 'spawnFail', raw: e.message } });
+    });
+    proc.on('close', (code) => {
+      if (buf.trim()) { try { handle(JSON.parse(buf.trim())); } catch { /* neúplný riadok */ } }
+      if (run.stopped) return end({ status: 'stopped' });
+      if (error) return end({ status: 'error', error });
+      if (code !== 0) {
+        const tail = stderr.trim().slice(-2000);
+        return end({ status: 'error', error: { key: 'exitCode', params: { bin: BIN[agent], code }, raw: tail } });
+      }
+      if (agent === 'cx' && !completed && softError) return end({ status: 'error', error: { key: 'agentError', params: { a: 'cx' }, raw: softError } });
+      const text = texts.length ? texts.join('\n\n') : finalText || '';
+      end({ status: 'ok', text });
+    });
+  });
+}
+
+async function killAgent(agent) {
+  const run = running[agent];
+  if (!run) return;
+  run.stopped = true;
+  try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { try { run.proc.kill('SIGTERM'); } catch { /* už skončil */ } }
+  const t = setTimeout(() => { try { process.kill(-run.proc.pid, 'SIGKILL'); } catch { /* už skončil */ } }, 4000);
+  await run.done;
+  clearTimeout(t);
+}
+
+// Spustí agenta a zobrazí jeho správu v chate.
+// opts: { write, expect: 'points'|'findings'|'triage', auto, filterIds }
+async function runAgent(agent, role, prompt, opts = {}) {
+  if (running[agent]) await killAgent(agent);
+  const msg = push({ kind: 'agent', agent, role, status: 'running', label: 'working', acts: [], text: '', data: null, err: null, errKey: null, invalid: false, diff: null, auto: !!opts.auto });
+  let raw = '';
+  const hooks = {
+    onText: (t) => { raw += (raw ? '\n\n' : '') + t; msg.text = stripDuo(raw); upd(msg); },
+    onAct: (a) => { msg.label = a.label; if (msg.acts.length < 500) msg.acts.push(a.detail); upd(msg); },
+    onLabel: (l) => { msg.label = l; upd(msg); },
+  };
+
+  let r = await execCli(agent, prompt, opts.write, hooks);
+  // Neplatná relácia: skús raz znova bez --resume.
+  if (r.status === 'error' && r.usedSession && r.events === 0 && !String(r.error.key).startsWith('notFound')) {
+    state.sessions[agent] = null;
+    r = await execCli(agent, prompt, opts.write, hooks);
+  }
+
+  const finish = (status, extra = {}) => {
+    Object.assign(msg, { status }, extra);
+    msg.text = stripDuo(raw || r.text || '');
+    upd(msg);
+    return { status: status === 'done' ? 'ok' : status, msg, data: msg.data, text: msg.text, parsed: extra.parsed };
+  };
+
+  if (r.status === 'stopped') return finish('stopped');
+  if (r.status === 'error') return finish('error', { err: r.error.raw || '', errKey: r.error.key, errParams: r.error.params || {} });
+  if (!raw && r.text) raw = r.text;
+
+  if (!opts.expect) return finish('done');
+
+  let parsed = parseDuo(raw, opts.expect);
+  if (!parsed) {
+    msg.label = 'fixingFormat';
+    upd(msg);
+    const r2 = await execCli(agent, P().repair(opts.expect), false, { onText: () => {}, onAct: hooks.onAct, onLabel: () => {} });
+    if (r2.status === 'stopped') return finish('stopped');
+    if (r2.status === 'ok') parsed = parseDuo(r2.text, opts.expect);
+  }
+  if (!parsed) return Object.assign(finish('done', { invalid: true }), { status: 'invalid' });
+
+  let data = null;
+  if (opts.expect === 'points') {
+    let pts = parsed.points;
+    if (opts.filterIds) pts = pts.filter((p) => opts.filterIds.includes(p.id));
+    data = { items: pointItems(pts, opts.titles || {}) };
+  } else if (opts.expect === 'findings') data = { items: findingItems(parsed.findings) };
+  else if (opts.expect === 'triage') data = { items: triageItems(parsed.triage) };
+  if (data && !data.items.length) data = null;
+  return finish('done', { data, parsed });
+}
+
+// ---------------------------------------------------------------------------
+// Riadenie postupu
+
+let autoToken = 0;
+const stopAuto = () => ++autoToken;
+
+// Skontroluje, či automatický postup môže pokračovať.
+function alive(tok, w, res) {
+  const ok = tok === autoToken && state.wf === w && (!res || res.status === 'ok');
+  if (!ok && state.wf === w) { w.halted = true; save(); }
+  return ok;
+}
+
+function setStep(w, step) { w.step = step; w.halted = false; emitWf(); }
+
+// Posúdenie spustené tlačidlom pod odpoveďou agenta. Posudzuje druhý agent.
+async function reviewMessage(id) {
+  const m = findMsg(String(id || ''));
+  if (!m || m.kind !== 'agent' || m.role !== '' || m.status !== 'done' || !str(m.text)) return 'cannotReview';
+  stopAuto();
+  await Promise.all(AGENTS.map(killAgent));
+  await new Promise((r) => setTimeout(r, 0));
+  const tok = autoToken;
+  const A = m.agent;
+  const R = other(A);
+  // Odpovedal na tú istú správu aj posudzovateľ? (zadanie obom) Potom má v pamäti vlastné riešenie.
+  const i = state.messages.indexOf(m);
+  let u = i;
+  while (u >= 0 && state.messages[u].kind !== 'user') u--;
+  let e = i + 1;
+  while (e < state.messages.length && state.messages[e].kind !== 'user') e++;
+  const dual = state.messages.slice(u + 1, e).some((x) => x.kind === 'agent' && x.agent === R && x.role === '' && x.status === 'done' && str(x.text));
+  state.wf = { id: newId(), step: 'proposal', author: A, reviewer: R, proposal: m.text, authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
+  sys('reviewStart', { r: R, a: A });
+  startReview(lang() === 'en' ? 'Review this proposal.' : 'Posúď tento návrh.', tok, dual).catch(fail);
+  return null;
+}
+
+async function startReview(text, tok, dual) {
+  const w = state.wf;
+  const R = w.reviewer;
+  const am = findMsg(w.authorMsg);
+  if (am && am.role !== 'author') { am.role = 'author'; upd(am); }
+  setStep(w, 'review');
+  const res = await runAgent(R, 'reviewer', P().review({ text, proposal: w.proposal, author: w.author, dual }), { expect: 'points' });
+  if (!alive(tok, w, res)) return;
+  const pts = res.parsed.points;
+  w.points = pts.map((p) => ({ id: p.id, title: p.title || p.id, open: p.status === 'disagree', pos: { [R]: p.position, [w.author]: '' }, final: p.status === 'agree' ? p.position : null }));
+  save();
+  const open = w.points.filter((p) => p.open);
+  if (!open.length) return askImplementer(w);
+  await discussion(w, tok);
+}
+
+async function discussion(w, tok) {
+  setStep(w, 'discussion');
+  const openPts = () => w.points.filter((p) => p.open);
+  for (let r = 1; r <= MAX_ROUNDS; r++) {
+    w.round = r;
+    const n = openPts().length;
+    sys(r === 1 ? 'discStart' : 'round', { n, r, max: MAX_ROUNDS });
+    for (const a of [w.author, w.reviewer]) {
+      const open = openPts();
+      if (!open.length) break;
+      const o = other(a);
+      const prompt = P().discuss({ me: a, round: r, points: open.map((p) => ({ id: p.id, title: p.title, pos: p.pos[o] })) });
+      const ids = open.map((p) => p.id);
+      const titles = Object.fromEntries(open.map((p) => [p.id, p.title]));
+      const res = await runAgent(a, 'discussion', prompt, { expect: 'points', auto: true, filterIds: ids, titles });
+      if (!alive(tok, w, res)) return;
+      for (const rp of res.parsed.points) {
+        const p = w.points.find((x) => x.id === rp.id && x.open);
+        if (!p) continue;
+        if (rp.status === 'agree') {
+          p.open = false;
+          p.final = (p.pos[o] || '') + (rp.position ? ` (${NAME[a]}: ${rp.position})` : '');
+          if (rp.position) p.pos[a] = rp.position;
+        } else if (rp.position) p.pos[a] = rp.position;
+      }
+      save();
+    }
+    if (!openPts().length) {
+      sys('agreeAfter', { r });
+      return askImplementer(w);
+    }
+  }
+  showSummary(w);
+}
+
+function showSummary(w) {
+  const open = w.points.filter((p) => p.open);
+  const card = push({
+    kind: 'card', ctype: 'summary', n: open.length,
+    rows: open.map((p) => ({ id: p.id, title: p.title, cl: p.pos.cl || '', cx: p.pos.cx || '', picked: null, answer: null })),
+  });
+  w.waiting = 'summary';
+  w.cardId = card.id;
+  w.halted = false;
+  emitWf();
+}
+
+function askImplementer(w) {
+  setStep(w, 'decision');
+  const card = push({
+    kind: 'card', ctype: 'decision',
+    options: [{ v: 'cl', agent: 'cl' }, { v: 'cx', agent: 'cx' }],
+    picked: null,
+  });
+  w.waiting = 'decision';
+  w.cardId = card.id;
+  emitWf();
+}
+
+async function gitOut(args) {
+  return new Promise((r) => execFile('git', args, { cwd: state.project, env: childEnv(), maxBuffer: 8e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
+}
+async function gitSnapshot() {
+  if ((await gitOut(['rev-parse', '--is-inside-work-tree'])) === null) return null;
+  const tracked = (await gitOut(['diff', '--numstat', 'HEAD'])) ?? (await gitOut(['diff', '--numstat'])) ?? '';
+  const untracked = (await gitOut(['ls-files', '--others', '--exclude-standard', '-z'])) || '';
+  const map = {};
+  for (const line of tracked.split('\n')) {
+    const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
+    if (m) map[m[3]] = { add: Number(m[1]) || 0, del: Number(m[2]) || 0, isNew: false };
+  }
+  for (const f of untracked.split('\0').filter(Boolean).slice(0, 300)) {
+    let n = 0;
+    try {
+      const p = path.join(state.project, f);
+      if (fs.statSync(p).size < 2e6) { const c = fs.readFileSync(p, 'utf8'); n = c ? c.split('\n').length - (c.endsWith('\n') ? 1 : 0) : 0; }
+    } catch { /* nečitateľný súbor */ }
+    map[f] = { add: n, del: 0, isNew: true };
+  }
+  return map;
+}
+function changeSummary(before, after) {
+  if (!after) return null;
+  const rows = [];
+  for (const [p, s] of Object.entries(after)) {
+    const b = before && before[p];
+    if (!b || b.add !== s.add || b.del !== s.del || b.isNew !== s.isNew) rows.push({ path: p, ...s });
+  }
+  return rows.length ? rows.slice(0, 60) : null;
+}
+
+async function implement(w, I, tok) {
+  w.implementer = I;
+  w.waiting = null;
+  setStep(w, 'implement');
+  sys('permission', { a: I });
+  const before = await gitSnapshot();
+  const res = await runAgent(I, 'implementing', P().implement({ w }), { write: true, auto: true });
+  const diff = changeSummary(before, await gitSnapshot());
+  if (diff) { res.msg.diff = diff; upd(res.msg); }
+  if (!alive(tok, w, res)) return;
+  await codeReview(w, tok);
+}
+
+async function codeReview(w, tok) {
+  const R = other(w.implementer);
+  setStep(w, 'codereview');
+  sys('toReviewer', { a: R });
+  const res = await runAgent(R, 'codeReviewer', P().codereview({ w }), { expect: 'findings', auto: true });
+  if (!alive(tok, w, res)) return;
+  w.findings = res.parsed.findings;
+  save();
+  if (!w.findings.length) return finishWf(w);
+  await triage(w, tok);
+}
+
+async function triage(w, tok) {
+  setStep(w, 'triage');
+  const res = await runAgent(w.implementer, 'triaging', P().triage({ w }), { expect: 'triage', auto: true });
+  if (!alive(tok, w, res)) return;
+  w.triage = res.parsed.triage.filter((t) => w.findings.some((f) => f.id === t.id));
+  save();
+  const asks = w.triage.filter((t) => t.decision === 'ask');
+  if (asks.length) {
+    w.questions = asks.map((t) => {
+      const card = push({
+        kind: 'card', ctype: 'question', agent: w.implementer, fid: t.id,
+        question: t.question || t.reason,
+        options: t.options.map((o, i) => ({ v: String(i), label: o })),
+        picked: null, answer: null,
+      });
+      return card.id;
+    });
+    w.waiting = 'questions';
+    emitWf();
+    return;
+  }
+  await fixStep(w, tok);
+}
+
+async function fixStep(w, tok) {
+  w.waiting = null;
+  const work = w.triage.filter((t) => t.decision === 'fix' || t.decision === 'ask');
+  if (!work.length) return finishWf(w);
+  setStep(w, 'fix');
+  const before = await gitSnapshot();
+  const res = await runAgent(w.implementer, 'fixing', P().fix({ w }), { write: true, auto: true });
+  const diff = changeSummary(before, await gitSnapshot());
+  if (diff) { res.msg.diff = diff; upd(res.msg); }
+  if (!alive(tok, w, res)) return;
+  finishWf(w);
+}
+
+function finishWf(w) {
+  w.waiting = null;
+  setStep(w, 'done');
+  sys('done');
+}
+
+// ---------------------------------------------------------------------------
+// Používateľské akcie
+
+async function onMessage(text, to) {
+  push({ kind: 'user', to, text });
+  stopAuto();
+  // Zastav automatické kroky a procesy agentov, ktorým ide nová správa.
+  const kills = [];
+  for (const a of AGENTS) {
+    const run = running[a];
+    if (!run) continue;
+    const m = [...state.messages].reverse().find((x) => x.kind === 'agent' && x.agent === a && x.status === 'running');
+    if (to.includes(a) || (m && m.auto)) kills.push(killAgent(a));
+  }
+  await Promise.all(kills);
+  // Nechaj prerušené kroky dokončiť ich stav (halted).
+  await new Promise((r) => setTimeout(r, 0));
+
+  // Správa je vždy rozhovor. Posúdenie sa spúšťa iba tlačidlom pod odpoveďou.
+  const w = state.wf;
+  const inFlow = w && w.step !== 'done' && w.step !== 'proposal' && !w.halted;
+  if (inFlow) {
+    // Postup čaká na rozhodnutie: odpoveď mimo postupu, karty ostávajú platné.
+    await Promise.all(to.map((a) => runAgent(a, '', P().free({ text }))));
+    return;
+  }
+  const dual = to.length === 2;
+  await Promise.all(to.map((a) => runAgent(a, '', P().author({ text, me: a, dual }))));
+}
+
+function onDecision(body) {
+  const w = state.wf;
+  const card = findMsg(String(body.id || ''));
+  if (!w || !card || card.kind !== 'card') return 'decisionInvalid';
+
+  if (card.ctype === 'decision') {
+    if (card.picked || w.waiting !== 'decision' || w.cardId !== card.id) return 'decisionInvalid';
+    if (!AGENTS.includes(body.value)) return 'invalidChoice';
+    card.picked = body.value;
+    upd(card);
+    implement(w, body.value, stopAuto()).catch(fail);
+    return null;
+  }
+
+  if (card.ctype === 'summary') {
+    if (w.waiting !== 'summary' || w.cardId !== card.id) return 'decisionInvalid';
+    const row = card.rows.find((r) => r.id === body.row);
+    if (!row || row.picked) return 'invalidChoice';
+    const p = w.points.find((x) => x.id === row.id);
+    if (body.value === 'cl' || body.value === 'cx') {
+      row.picked = body.value;
+      p.userDecision = { by: body.value };
+    } else if (body.value === 'own' && str(body.text)) {
+      row.picked = 'own';
+      row.answer = str(body.text).slice(0, 4000);
+      p.userDecision = { by: 'own', text: row.answer };
+    } else return 'invalidChoice';
+    p.open = false;
+    upd(card);
+    if (card.rows.every((r) => r.picked)) { w.waiting = null; askImplementer(w); } else save();
+    return null;
+  }
+
+  if (card.ctype === 'question') {
+    if (w.waiting !== 'questions' || !(w.questions || []).includes(card.id) || card.picked) return 'decisionInvalid';
+    const t = w.triage.find((x) => x.id === card.fid);
+    if (body.value === 'own' && str(body.text)) { card.picked = 'own'; card.answer = str(body.text).slice(0, 4000); }
+    else {
+      const opt = card.options.find((o) => o.v === String(body.value));
+      if (!opt) return 'invalidChoice';
+      card.picked = opt.v;
+      card.answer = opt.label;
+    }
+    if (t) t.answer = card.answer;
+    upd(card);
+    const all = w.questions.every((id) => { const c = findMsg(id); return c && c.picked; });
+    if (all) fixStep(w, stopAuto()).catch(fail); else save();
+    return null;
+  }
+  return 'invalidChoice';
+}
+
+async function onStop() {
+  stopAuto();
+  const any = AGENTS.some((a) => running[a]);
+  await Promise.all(AGENTS.map(killAgent));
+  if (state.wf && !state.wf.waiting && state.wf.step !== 'done') state.wf.halted = true;
+  if (any) sys('stopped');
+  save();
+}
+
+// Nový chat: zastaví agentov, vymaže históriu, postup aj relácie. Projekt ostane.
+async function newChat() {
+  stopAuto();
+  await Promise.all(AGENTS.map(killAgent));
+  state.messages = [];
+  state.sessions = { cl: null, cx: null };
+  state.wf = null;
+  saveNow();
+  emit(snapshot());
+}
+
+// Okno macOS na výber priečinka (osascript). Vráti cestu, null pri zrušení, alebo chybu.
+let picking = false;
+const PICK_SCRIPT = [
+  'on run argv',
+  'activate',
+  'try',
+  'set d to POSIX file (item 1 of argv) as alias',
+  'on error',
+  'set d to path to home folder',
+  'end try',
+  'return POSIX path of (choose folder with prompt (item 2 of argv) default location d)',
+  'end run',
+].join('\n');
+function pickFolder() {
+  if (process.env.DUO_FAKE_PICK != null) return Promise.resolve({ path: process.env.DUO_FAKE_PICK || null });
+  if (process.platform !== 'darwin') return Promise.resolve({ error: 'pickerMacOnly' });
+  return new Promise((resolve) => {
+    execFile('osascript', ['-e', PICK_SCRIPT, state.project, lang() === 'en' ? 'Choose the project folder' : 'Vyber priečinok projektu'], { timeout: 10 * 60 * 1000 }, (e, out, err) => {
+      if (e) {
+        if (/-128|cancel/i.test(String(err || e.message))) return resolve({ path: null });
+        return resolve({ error: 'pickerFail' });
+      }
+      resolve({ path: String(out).trim().replace(/\/$/, '') || null });
+    });
+  });
+}
+
+async function setProject(p) {
+  const abs = path.resolve(untilde(str(p)));
+  let st;
+  try { st = fs.statSync(abs); } catch { return 'folderMissing'; }
+  if (!st.isDirectory()) return 'notFolder';
+  if (abs === state.project) return null;
+  stopAuto();
+  await Promise.all(AGENTS.map(killAgent));
+  state.project = abs;
+  state.sessions = { cl: null, cx: null };
+  state.wf = null;
+  emit({ t: 'project', project: abs, projectLabel: tilde(abs) });
+  emitWf();
+  if (state.messages.length) sys('projectChanged', { path: tilde(abs) });
+  return null;
+}
+
+function fail(e) {
+  process.stderr.write('DUO: ' + (e && e.stack || e) + '\n');
+  sys('internalError', { msg: String(e && e.message || e) });
+}
+
+// ---------------------------------------------------------------------------
+// Verzie CLI
+
+function version(agent) {
+  return new Promise((resolve) => {
+    execFile(BIN[agent], ['--version'], { env: childEnv(), timeout: 15000 }, (e, out, err) => {
+      if (e && e.code === 'ENOENT') return resolve({ ok: false, version: null });
+      const s = String(out || err || '');
+      const m = s.match(/\d+\.\d+\.\d+[\w.-]*/);
+      resolve({ ok: !e || !!m, version: m ? m[0] : null });
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Ikony
+
+function fetchText(url, depth = 0) {
+  return new Promise((resolve, reject) => {
+    const req = https.get(url, { headers: { 'User-Agent': 'duo-local-app' }, timeout: 8000 }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && depth < 3) {
+        res.resume();
+        return resolve(fetchText(new URL(res.headers.location, url).toString(), depth + 1));
+      }
+      if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
+      let d = '';
+      res.setEncoding('utf8');
+      res.on('data', (c) => { d += c; if (d.length > 100000) req.destroy(new Error('príliš veľký súbor')); });
+      res.on('end', () => resolve(d));
+    });
+    req.on('timeout', () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+  });
+}
+
+async function ensureIcons() {
+  if (process.env.DUO_NO_ICONS) return;
+  fs.mkdirSync(ICON_DIR, { recursive: true });
+  let got = false;
+  for (const [name, url] of Object.entries(ICON_SOURCES)) {
+    const file = path.join(ICON_DIR, name + '.svg');
+    if (fs.existsSync(file)) continue;
+    try {
+      let svg = (await fetchText(url)).trim();
+      if (!/^<svg[\s>][\s\S]*<\/svg>$/i.test(svg) || /<script|on\w+\s*=/i.test(svg)) throw new Error('neplatné SVG');
+      svg = svg.replace(/<svg(?![^>]*\sfill=)/i, '<svg fill="#ffffff"');
+      fs.writeFileSync(file, svg);
+      got = true;
+    } catch { /* náhrada: písmeno v kruhu */ }
+  }
+  if (got) emit({ t: 'icons', icons: icons() });
+}
+
+// ---------------------------------------------------------------------------
+// HTTP
+
+const ALLOWED_ORIGINS = new Set([`http://127.0.0.1:${PORT}`, `http://localhost:${PORT}`]);
+const ALLOWED_HOSTS = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`]);
+
+function send(res, code, body, type = 'application/json; charset=utf-8') {
+  const data = typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body);
+  res.writeHead(code, { 'Content-Type': type, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+  res.end(data);
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let d = '';
+    req.setEncoding('utf8');
+    req.on('data', (c) => { d += c; if (d.length > 1e6) { reject(new Error('too large')); req.destroy(); } });
+    req.on('end', () => { try { resolve(d ? JSON.parse(d) : {}); } catch { reject(new Error('bad json')); } });
+    req.on('error', reject);
+  });
+}
+
+const CSP = "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+async function handler(req, res) {
+  const origin = req.headers.origin;
+  if (origin && !ALLOWED_ORIGINS.has(origin)) return send(res, 403, { error: 'forbidden' });
+  if (!ALLOWED_HOSTS.has(String(req.headers.host || ''))) return send(res, 403, { error: 'forbidden' });
+
+  const url = new URL(req.url, `http://${HOST}:${PORT}`);
+  const p = url.pathname;
+
+  try {
+    if (req.method === 'GET' && (p === '/' || p === '/index.html')) {
+      const html = fs.readFileSync(path.join(PUB, 'index.html'));
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': CSP, 'X-Content-Type-Options': 'nosniff' });
+      return res.end(html);
+    }
+    if (req.method === 'GET' && /^\/icons\/(claude|codex)\.svg$/.test(p)) {
+      const f = path.join(ICON_DIR, path.basename(p));
+      if (!fs.existsSync(f)) return send(res, 404, { error: 'not found' });
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'max-age=86400', 'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'" });
+      return res.end(fs.readFileSync(f));
+    }
+    if (req.method === 'GET' && p === '/favicon.ico') { res.writeHead(204); return res.end(); }
+    if (req.method === 'GET' && p === '/logo.svg') {
+      res.writeHead(200, { 'Content-Type': 'image/svg+xml', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(fs.readFileSync(path.join(PUB, 'logo.svg')));
+    }
+    if (req.method === 'GET' && /^\/fonts\/(Geist|GeistMono)-Variable\.woff2$/.test(p)) {
+      res.writeHead(200, { 'Content-Type': 'font/woff2', 'Cache-Control': 'max-age=604800', 'X-Content-Type-Options': 'nosniff' });
+      return res.end(fs.readFileSync(path.join(PUB, 'fonts', path.basename(p))));
+    }
+    if (req.method === 'GET' && p === '/api/health') {
+      const [cl, cx] = await Promise.all([version('cl'), version('cx')]);
+      return send(res, 200, { claude: cl, codex: cx });
+    }
+    if (req.method === 'GET' && p === '/api/state') return send(res, 200, snapshot());
+    if (req.method === 'GET' && p === '/api/events') {
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
+      res.write(`retry: 1500\ndata: ${JSON.stringify(snapshot())}\n\n`);
+      clients.add(res);
+      const ping = setInterval(() => res.write(': ping\n\n'), 25000);
+      req.on('close', () => { clearInterval(ping); clients.delete(res); });
+      return;
+    }
+    if (req.method === 'POST') {
+      if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'json' });
+      const body = await readBody(req);
+      if (p === '/api/message') {
+        const text = str(body.text).slice(0, 100000);
+        const to = Array.isArray(body.to) ? AGENTS.filter((a) => body.to.includes(a)) : [];
+        if (!text || !to.length) return send(res, 400, { error: 'missingText' });
+        if (body.project && path.resolve(untilde(str(body.project))) !== state.project) {
+          const err = await setProject(body.project);
+          if (err) return send(res, 400, { error: err });
+        }
+        onMessage(text, to).catch(fail);
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/decision') {
+        const err = onDecision(body);
+        return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
+      }
+      if (p === '/api/stop') { await onStop(); return send(res, 200, { ok: true }); }
+      if (p === '/api/lang') {
+        if (!LANGS.includes(body.lang)) return send(res, 400, { error: 'invalidChoice' });
+        state.lang = body.lang;
+        save();
+        emit({ t: 'lang', lang: state.lang });
+        return send(res, 200, { ok: true, lang: state.lang });
+      }
+      if (p === '/api/new') { await newChat(); return send(res, 200, { ok: true }); }
+      if (p === '/api/review') {
+        const err = await reviewMessage(body.id);
+        return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
+      }
+      if (p === '/api/pick') {
+        if (picking) return send(res, 409, { error: 'pickerOpen' });
+        picking = true;
+        let r;
+        try { r = await pickFolder(); } finally { picking = false; }
+        if (r.error) return send(res, 501, { error: r.error });
+        if (!r.path) return send(res, 200, { ok: true, cancelled: true });
+        const err = await setProject(r.path);
+        return err ? send(res, 400, { error: err }) : send(res, 200, { ok: true, project: state.project, projectLabel: tilde(state.project) });
+      }
+      if (p === '/api/project') {
+        const err = await setProject(body.path);
+        return err ? send(res, 400, { error: err }) : send(res, 200, { ok: true, project: state.project, projectLabel: tilde(state.project) });
+      }
+    }
+    send(res, 404, { error: 'not found' });
+  } catch (e) {
+    send(res, 500, { error: e.message });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Štart
+
+function openBrowser(url) {
+  if (process.env.DUO_NO_OPEN) return;
+  try { spawn('open', [url], { stdio: 'ignore', detached: true }).unref(); } catch { /* bez prehliadača */ }
+}
+
+function shutdown() {
+  for (const a of AGENTS) {
+    const run = running[a];
+    if (run) { try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { /* už skončil */ } }
+  }
+  saveNow();
+  process.exit(0);
+}
+
+if (require.main === module) {
+  loadState();
+  const server = http.createServer((req, res) => { handler(req, res); });
+  const url = `http://${HOST}:${PORT}`;
+  server.on('error', (e) => {
+    if (e.code === 'EADDRINUSE') {
+      console.log(`DUO už beží na ${url} · already running at ${url}`);
+      openBrowser(url);
+      process.exit(0);
+    }
+    console.error('DUO: server sa nepodarilo spustiť / could not start the server: ' + e.message);
+    process.exit(1);
+  });
+  server.listen(PORT, HOST, () => {
+    console.log(`DUO beží na ${url} · running at ${url}  (Ctrl+C)`);
+    openBrowser(url);
+    ensureIcons().catch(() => {});
+  });
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+module.exports = { parseDuo, stripDuo, buildArgs, claudeActivity, commandActivity, PROMPTS };

@@ -1,0 +1,253 @@
+'use strict';
+// Test UI v Chrome (headless): svetlý a tmavý režim, šírka 390 px, chyby v konzole, snímky obrazovky.
+// Spustenie: node test/ui.js [priečinok-na-snímky]
+// Používa náhradné CLI (test/bin) a dočasné priečinky.
+
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+// Testy bežia na inom porte ako aplikácia, aby sa nikdy nepripojili k bežiacemu DUO.
+const PORT = Number(process.env.DUO_TEST_PORT) || 4599;
+const CDP_PORT = 9339;
+const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-ui-'));
+const OUT = path.resolve(process.argv[2] || path.join(TMP, 'shots'));
+const PROJ = path.join(TMP, 'projekty', 'faktury-app');
+const CTRL = path.join(TMP, 'ctrl.json');
+fs.mkdirSync(OUT, { recursive: true });
+fs.mkdirSync(PROJ, { recursive: true });
+fs.writeFileSync(path.join(PROJ, 'README.md'), '# test\n');
+execFileSync('git', ['init', '-q'], { cwd: PROJ });
+execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'add', '.'], { cwd: PROJ });
+execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init'], { cwd: PROJ });
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const ctrl = (o) => fs.writeFileSync(CTRL, JSON.stringify(o));
+
+function req(method, p, body) {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const r = http.request({ host: '127.0.0.1', port: PORT, method, path: p, headers: data ? { 'Content-Type': 'application/json' } : {} }, (res) => {
+      let d = '';
+      res.on('data', (c) => { d += c; });
+      res.on('end', () => { try { resolve(JSON.parse(d)); } catch { resolve(d); } });
+    });
+    r.on('error', reject);
+    if (data) r.write(data);
+    r.end();
+  });
+}
+const state = () => req('GET', '/api/state');
+async function waitFor(fn, ms = 10000) {
+  const end = Date.now() + ms;
+  let s;
+  while (Date.now() < end) { s = await state(); const v = fn(s); if (v) return v; await sleep(50); }
+  throw new Error('čas vypršal: ' + JSON.stringify(s.wf) + '\n' + s.messages.slice(-5).map((m) => [m.kind, m.agent, m.role, m.ctype, m.status, (m.text || '').slice(0, 40), m.to].join(' ')).join('\n'));
+}
+const idle = (s) => !s.busy.cl && !s.busy.cx;
+const card = (s, t) => [...s.messages].reverse().find((m) => m.ctype === t);
+
+function getJSON(url) {
+  return new Promise((resolve, reject) => http.get(url, (res) => { let d = ''; res.on('data', (c) => { d += c; }); res.on('end', () => { try { resolve(JSON.parse(d)); } catch (e) { reject(e); } }); }).on('error', reject));
+}
+
+class CDP {
+  constructor(url) {
+    this.id = 0; this.wait = new Map(); this.problems = [];
+    this.ws = new WebSocket(url);
+    this.ready = new Promise((r) => { this.ws.onopen = r; });
+    this.ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.id && this.wait.has(m.id)) { const w = this.wait.get(m.id); this.wait.delete(m.id); m.error ? w.reject(new Error(m.error.message)) : w.resolve(m.result); return; }
+      if (m.method === 'Runtime.exceptionThrown') this.problems.push('výnimka: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+      if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning', 'assert'].includes(m.params.type)) this.problems.push('console.' + m.params.type + ': ' + m.params.args.map((a) => a.value ?? a.description).join(' '));
+      if (m.method === 'Log.entryAdded' && ['error', 'warning'].includes(m.params.entry.level)) this.problems.push('log: ' + m.params.entry.text + ' ' + (m.params.entry.url || ''));
+    };
+  }
+  send(method, params = {}) {
+    const id = ++this.id;
+    this.ws.send(JSON.stringify({ id, method, params }));
+    return new Promise((resolve, reject) => this.wait.set(id, { resolve, reject }));
+  }
+  async eval(expr) { const r = await this.send('Runtime.evaluate', { expression: expr, returnByValue: true, awaitPromise: true }); return r.result.value; }
+}
+
+async function shot(cdp, name, { width, height, dark }) {
+  await cdp.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 2, mobile: width < 600 });
+  await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await cdp.eval(`(document.documentElement.dataset.theme === 'dark') !== ${!!dark} && document.getElementById('thm').click()`);
+  await sleep(400);
+  await cdp.eval('document.getElementById("thread").scrollTop = 1e9');
+  await sleep(200);
+  const r = await cdp.send('Page.captureScreenshot', { format: 'png' });
+  fs.writeFileSync(path.join(OUT, name + '.png'), Buffer.from(r.data, 'base64'));
+}
+
+(async () => {
+  const results = [];
+  const check = (ok, name, info = '') => { results.push(ok); console.log(`  ${ok ? '✓' : '✗'} ${name}${info ? ' – ' + info : ''}`); };
+
+  ctrl({ scenario: 'stuck' });
+  const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+    env: { ...process.env, HOME: TMP, DUO_HOME: path.join(TMP, 'home'), DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_CTRL: CTRL },
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+  const started = await new Promise((resolve) => { let o = ''; server.stdout.on('data', (d) => { o += d; if (/už beží/.test(o)) resolve(false); else if (/beží na/.test(o)) resolve(true); }); server.on('exit', () => resolve(false)); });
+  if (!started) { console.error('Port ' + PORT + ' je obsadený – test sa nespustí.'); process.exit(1); }
+  await req('POST', '/api/project', { path: PROJ });
+
+  const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${path.join(TMP, 'chrome')}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+  let pages;
+  for (let i = 0; i < 50; i++) { try { pages = await getJSON(`http://127.0.0.1:${CDP_PORT}/json/list`); if (pages.some((p) => p.type === 'page')) break; } catch { /* čakaj */ } await sleep(200); }
+  const cdp = new CDP(pages.find((p) => p.type === 'page').webSocketDebuggerUrl);
+  await cdp.ready;
+  await cdp.send('Runtime.enable');
+  await cdp.send('Log.enable');
+  await cdp.send('Page.enable');
+  const url = `http://127.0.0.1:${PORT}/`;
+
+  try {
+    // Prázdny stav
+    await cdp.send('Page.navigate', { url });
+    await sleep(1200);
+    check(await cdp.eval(`document.documentElement.lang === 'sk'`), 'predvolená slovenčina (aj pri anglickom prehliadači)');
+    check(await cdp.eval('!!document.querySelector("#intro h1") && document.querySelector("#intro p").textContent'), 'prázdny stav', await cdp.eval('document.querySelector("#intro p")?.textContent'));
+    await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+    check(await cdp.eval(`document.documentElement.dataset.theme === 'light' && getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'`), 'predvolený svetlý režim aj pri tmavom systéme');
+    check(await cdp.eval(`(() => { const c = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; }; const a = [c(document.getElementById('ic-cl')), c(document.getElementById('ta')), c(document.getElementById('send'))]; return Math.max(...a) - Math.min(...a) < 1.5; })()`), 'pole na písanie: ikony, text a tlačidlo na jednej osi');
+    check(await cdp.eval(`(() => { const r = document.getElementById('steps').getBoundingClientRect(); const t = document.querySelector('.top').getBoundingClientRect(); return t.top === 0 && t.height > 30 && document.scrollingElement.scrollTop === 0; })()`), 'horný panel je viditeľný');
+    await cdp.eval(`document.getElementById('thm').click()`);
+    check(await cdp.eval(`document.documentElement.dataset.theme === 'dark' && localStorage.getItem('duo.theme') === 'dark'`), 'prepínač zapne tmavý režim a zapamätá ho');
+    await cdp.send('Page.reload');
+    await sleep(800);
+    check(await cdp.eval(`document.documentElement.dataset.theme === 'dark'`), 'tmavý režim ostane po obnovení');
+    await cdp.eval(`document.getElementById('thm').click()`);
+    await shot(cdp, '01-prazdny-desktop-light', { width: 1280, height: 800 });
+    await shot(cdp, '01-prazdny-desktop-dark', { width: 1280, height: 800, dark: true });
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
+    await cdp.eval(`document.documentElement.dataset.theme === 'dark' && document.getElementById('thm').click()`);
+    await cdp.eval(`document.getElementById('path').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))`);
+    await sleep(200);
+    check(await cdp.eval(`(() => { const i = document.querySelector('.proj input'); const st = getComputedStyle(i); return document.activeElement === i && st.outlineStyle === 'none' && st.height === '30px'; })()`), 'pole na cestu: bez hrubého obrysu');
+    const clip = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 700, height: 70, scale: 2 } });
+    fs.writeFileSync(path.join(OUT, '00-cesta-uprava.png'), Buffer.from(clip.data, 'base64'));
+    await cdp.eval(`document.querySelector('.proj input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+
+    // Celý postup cez UI: odoslanie z poľa na písanie (Enter).
+    await cdp.eval(`(() => { const t = document.getElementById('ta'); t.value = 'Chcem pridať export faktúr do CSV s filtrom podľa dátumu.'; t.dispatchEvent(new Event('input')); t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+    await waitFor((s) => idle(s) && s.messages.some((m) => m.kind === 'agent' && m.status === 'done'));
+    // Prepni ikony: vyber Codex, zruš Claude (kliknutím ako používateľ).
+    await cdp.eval(`document.getElementById('ic-cx').click(); document.getElementById('ic-cl').click();`);
+    check(await cdp.eval(`document.getElementById('ic-cx').getAttribute('aria-pressed') === 'true' && document.getElementById('ic-cl').getAttribute('aria-pressed') === 'false'`), 'výber ikon (aria-pressed)');
+    await cdp.eval(`document.getElementById('ic-cx').click()`);
+    check(await cdp.eval(`document.getElementById('ic-cx').getAttribute('aria-pressed') === 'true'`), 'posledná vybraná ikona sa nedá zrušiť');
+    await sleep(300);
+    check(await cdp.eval(`document.querySelectorAll('.rvbtn').length === 1 && document.querySelector('.rvbtn').textContent.trim() === 'Dať posúdiť Codexu'`), 'pod odpoveďou je tlačidlo „Dať posúdiť Codexu“', await cdp.eval(`[...document.querySelectorAll('.rvbtn')].map(b => b.textContent).join('|')`));
+    const rb = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 200, y: 0, width: 880, height: 520, scale: 2 } });
+    fs.writeFileSync(path.join(OUT, '00-tlacidlo-posudit.png'), Buffer.from(rb.data, 'base64'));
+    await cdp.eval(`document.querySelector('.rvbtn').click()`);
+    await waitFor((s) => card(s, 'summary') && idle(s));
+    await sleep(300);
+    await shot(cdp, '02-diskusia-desktop-light', { width: 1280, height: 900 });
+    await shot(cdp, '02-diskusia-mobil-light', { width: 390, height: 844 });
+
+    // Rozhodni body v prehľade cez tlačidlá v UI.
+    ctrl({ scenario: 'agree' });
+    await cdp.eval(`document.querySelector('.card .btns[data-row="P1"] button[data-v="cl"]').click()`);
+    await sleep(300);
+    await cdp.eval(`(() => { const i = document.querySelector('.card input[name="r-P2"]'); i.value = 'Oddeľovač ; a BOM'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
+    await waitFor((s) => card(s, 'decision'));
+    await sleep(300);
+    await shot(cdp, '03-rozhodnutie-desktop-light', { width: 1280, height: 900 });
+    await shot(cdp, '03-rozhodnutie-desktop-dark', { width: 1280, height: 900, dark: true });
+    await cdp.eval(`[...document.querySelectorAll('.card')].pop().querySelector('button[data-v="cl"]').click()`);
+    await waitFor((s) => card(s, 'question') && idle(s));
+    await sleep(300);
+    check(await cdp.eval(`[...document.querySelectorAll('.card button.pick')].some(b => b.textContent.includes('Implementuje Claude'))`), 'vybraná voľba je plná');
+    check(await cdp.eval(`[...document.querySelectorAll('.st')].map(s => s.className).join(',') === 'st done,st done,st done,st done,st done,st on'`), 'fázy: Opravy aktuálna', await cdp.eval(`[...document.querySelectorAll('.st')].map(s => s.className + ':' + s.textContent).join(' | ')`));
+    await shot(cdp, '05-otazka-desktop-light', { width: 1280, height: 900 });
+    await shot(cdp, '05-otazka-desktop-dark', { width: 1280, height: 900, dark: true });
+    await shot(cdp, '05-otazka-mobil-light', { width: 390, height: 844 });
+
+    // Šírka 390 px: fázy sa neprekrývajú, stránka sa neposúva vodorovne.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await sleep(300);
+    const lay = await cdp.eval(`(() => {
+      const st = [...document.querySelectorAll('.st')].map(e => e.getBoundingClientRect());
+      let overlap = false; for (let i = 1; i < st.length; i++) if (st[i].left < st[i-1].right - 0.5 || Math.abs(st[i].top - st[0].top) > 1) overlap = true;
+      const nav = document.getElementById('steps').getBoundingClientRect(), proj = document.querySelector('.proj').getBoundingClientRect();
+      return { overlap, secondLine: nav.top >= proj.bottom - 1, hscroll: document.documentElement.scrollWidth > innerWidth, projWord: getComputedStyle(document.querySelector('.proj span')).display };
+    })()`);
+    check(!lay.overlap, '390 px: fázy sa neprekrývajú (jeden riadok, posúvanie)');
+    check(lay.secondLine, '390 px: fázy na druhom riadku');
+    check(!lay.hscroll, '390 px: bez vodorovného posúvania stránky');
+    check(lay.projWord === 'none', '390 px: slovo „Projekt“ je skryté');
+
+    // Odpovedz na otázku vlastným textom.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
+    await cdp.eval(`(() => { const i = [...document.querySelectorAll('.card input[name="q"]')].pop(); i.value = 'Bez limitu'; i.nextElementSibling.click(); })()`);
+    await waitFor((s) => s.wf.done && idle(s));
+    await sleep(300);
+    check(await cdp.eval(`[...document.querySelectorAll('.st')].every(s => s.className === 'st done')`), 'po dokončení sú všetky fázy hotové');
+    check(await cdp.eval(`[...document.querySelectorAll('.sys')].pop().textContent === 'Hotovo'`), 'pill Hotovo');
+    check(await cdp.eval(`!document.getElementById('col').textContent.includes('duo') && !document.getElementById('col').textContent.includes('"verdict"')`), 'blok duo sa nezobrazuje');
+    check(await cdp.eval(`!!document.querySelector('.txt table') && document.querySelector('.txt table td:last-child').textContent === '<b>x</b>'`), 'Markdown tabuľka a escapované HTML');
+    check(await cdp.eval(`document.querySelector('.diff')?.textContent.includes('impl.txt')`), 'súhrn zmien');
+    // Zoznam krokov: klik otvorí, aria-expanded
+    const logOk = await cdp.eval(`(() => { const a = document.querySelector('.act.end'); const t0 = a.textContent; a.click(); const r = a.getAttribute('aria-expanded') === 'true' && a.nextElementSibling.classList.contains('open'); return r ? t0 : ''; })()`);
+    check(!!logOk, 'riadok krokov otvorí zoznam', logOk);
+    await shot(cdp, '06-hotovo-desktop-light', { width: 1280, height: 900 });
+    await shot(cdp, '06-hotovo-desktop-dark', { width: 1280, height: 900, dark: true });
+    await shot(cdp, '06-hotovo-mobil-light', { width: 390, height: 844 });
+
+    // Bežiaci agent: indikátor, Zastaviť, pulz ikony.
+    ctrl({ scenario: 'agree', delay: 20000 });
+    await cdp.eval(`(() => { const t = document.getElementById('ta'); t.value = 'Ešte otázka.'; t.dispatchEvent(new Event('input')); document.getElementById('send').click(); })()`);
+    await sleep(800);
+    check(await cdp.eval(`document.getElementById('ic-cx').classList.contains('busy') && document.getElementById('ic-cx').disabled && !!document.querySelector('.stop')`), 'pracujúci agent: pulz, zakázaná ikona, Zastaviť');
+    await shot(cdp, '04-pracuje-desktop-light', { width: 1280, height: 900 });
+    await shot(cdp, '04-pracuje-desktop-dark', { width: 1280, height: 900, dark: true });
+    await cdp.eval(`document.querySelector('.stop').click()`);
+    await waitFor((s) => idle(s));
+    await sleep(300);
+    check(await cdp.eval(`[...document.querySelectorAll('.sys')].pop().textContent === 'Zastavené' && !document.querySelector('.stop')`), 'Zastaviť → pill Zastavené');
+
+    // Obnovenie stránky: celá história
+    const n1 = await cdp.eval(`document.querySelectorAll('#col > *').length`);
+    await cdp.send('Page.reload');
+    await sleep(1200);
+    const n2 = await cdp.eval(`document.querySelectorAll('#col > *').length`);
+    check(n1 === n2 && n1 > 20, 'obnovenie stránky zobrazí celú históriu', `${n1} → ${n2}`);
+    await shot(cdp, '07-cely-chat-desktop-light', { width: 1280, height: 900 });
+
+    // Prepínač jazyka SK | EN: prekreslí rozhranie aj staršie správy.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
+    await cdp.eval(`document.querySelector('#lang button[data-l="en"]').click()`);
+    await sleep(500);
+    const en = await cdp.eval(`({ lang: document.documentElement.lang, ph: document.getElementById('ta').placeholder, proj: document.getElementById('projLbl').textContent, steps: [...document.querySelectorAll('.st')].map(s => s.textContent).join(','), sys: [...document.querySelectorAll('.sys')].map(s => s.textContent), roles: [...document.querySelectorAll('.role')].map(r => r.textContent).filter(Boolean), pressed: document.querySelector('#lang button[data-l="en"]').getAttribute('aria-pressed') })`);
+    check(en.lang === 'en' && en.ph === 'Write a message…' && en.proj === 'Project' && en.pressed === 'true', 'EN: statické texty', JSON.stringify([en.lang, en.ph, en.proj]));
+    check(en.steps === 'Proposal,Review,Discussion,Implementation,Code review,Fixes', 'EN: fázy', en.steps);
+    check(en.sys.includes('Done') && en.sys.includes('Codex is reviewing Claude\'s proposal') && en.roles.includes('Author') && en.roles.includes('Reviewer'), 'EN: staršie správy v angličtine', en.sys.slice(0, 3).join(' | '));
+    check((await state()).lang === 'en', 'EN: jazyk uložený na serveri');
+    await shot(cdp, '09-en-desktop-light', { width: 1280, height: 900 });
+    await shot(cdp, '09-en-mobile-light', { width: 390, height: 844 });
+    const layEn = await cdp.eval(`({ hscroll: document.documentElement.scrollWidth > innerWidth, oneRow: ['.tmark', '.proj', '#lang', '#new', '#thm'].every((q) => Math.abs(document.querySelector(q).getBoundingClientRect().top - document.querySelector('#lang').getBoundingClientRect().top) < 12) })`);
+    check(!layEn.hscroll && layEn.oneRow, '390 px: logo, cesta, SK|EN, + a režim v jednom riadku', JSON.stringify(layEn));
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
+    await cdp.eval(`document.querySelector('#lang button[data-l="sk"]').click()`);
+    await sleep(500);
+    check(await cdp.eval(`document.getElementById('ta').placeholder === 'Napíš správu…' && [...document.querySelectorAll('.sys')].some(s => s.textContent === 'Hotovo')`), 'SK: späť v slovenčine');
+
+    check(cdp.problems.length === 0, 'žiadne chyby v konzole', cdp.problems.join(' | '));
+  } finally {
+    chrome.kill();
+    server.kill();
+  }
+  const ok = results.filter(Boolean).length;
+  console.log(`\n${ok} z ${results.length} kontrol prešlo. Snímky: ${OUT}`);
+  process.exit(ok === results.length ? 0 : 1);
+})().catch((e) => { console.error(e); process.exit(1); });

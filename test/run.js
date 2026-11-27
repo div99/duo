@@ -1,0 +1,519 @@
+'use strict';
+// Testy DUO s náhradnými CLI (test/bin). Spustenie: node test/run.js
+// Nepoužíva skutočné claude ani codex a nemení žiadny skutočný projekt.
+
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn, execFileSync } = require('child_process');
+
+const ROOT = path.join(__dirname, '..');
+// Testy bežia na inom porte ako aplikácia, aby sa nikdy nepripojili k bežiacemu DUO.
+const PORT = Number(process.env.DUO_TEST_PORT) || 4599;
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-test-'));
+const HOME_DIR = path.join(TMP, 'duo-home');
+const PROJ = path.join(TMP, 'projekt');
+const LOG = path.join(TMP, 'calls.jsonl');
+const CTRL = path.join(TMP, 'ctrl.json');
+
+fs.mkdirSync(PROJ);
+fs.writeFileSync(path.join(PROJ, 'README.md'), '# test\n');
+execFileSync('git', ['init', '-q'], { cwd: PROJ });
+execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'add', '.'], { cwd: PROJ });
+execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'init'], { cwd: PROJ });
+
+const results = [];
+let server = null;
+
+const ctrl = (o) => fs.writeFileSync(CTRL, JSON.stringify(o));
+const calls = () => (fs.existsSync(LOG) ? fs.readFileSync(LOG, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function startServer(extra = {}) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env, DUO_HOME: HOME_DIR, DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_NO_ICONS: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_LOG: LOG, DUO_FAKE_CTRL: CTRL, ...extra };
+    const p = spawn(process.execPath, [path.join(ROOT, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '';
+    const t = setTimeout(() => reject(new Error('server sa nespustil: ' + out)), 5000);
+    p.stdout.on('data', (d) => { out += d; if (/už beží/.test(out)) { clearTimeout(t); reject(new Error('port ' + PORT + ' je obsadený')); } else if (/beží na/.test(out)) { clearTimeout(t); resolve(p); } });
+    p.stderr.on('data', (d) => { out += d; process.stderr.write('[server] ' + d); });
+    p.on('exit', (c) => { clearTimeout(t); if (!/beží na/.test(out)) reject(new Error('server skončil ' + c + ': ' + out)); });
+  });
+}
+function stopServer(p) {
+  return new Promise((r) => { if (!p || p.exitCode !== null) return r(); p.on('exit', r); p.kill('SIGTERM'); });
+}
+
+function req(method, p, body, headers = {}, host = '127.0.0.1') {
+  return new Promise((resolve, reject) => {
+    const data = body ? JSON.stringify(body) : null;
+    const r = http.request({ host, port: PORT, method, path: p, headers: { ...(data ? { 'Content-Type': 'application/json' } : {}), ...headers } }, (res) => {
+      let d = '';
+      res.on('data', (c) => { d += c; });
+      res.on('end', () => { let j = null; try { j = JSON.parse(d); } catch { /* nie JSON */ } resolve({ status: res.statusCode, json: j, text: d }); });
+    });
+    r.on('error', reject);
+    r.setTimeout(10000, () => r.destroy(new Error('timeout')));
+    if (data) r.write(data);
+    r.end();
+  });
+}
+const state = async () => (await req('GET', '/api/state')).json;
+const msg = (text, to) => req('POST', '/api/message', { text, to });
+const decide = (body) => req('POST', '/api/decision', body);
+
+async function waitFor(fn, ms = 10000, what = 'podmienka') {
+  const end = Date.now() + ms;
+  let s;
+  while (Date.now() < end) {
+    s = await state();
+    const v = fn(s);
+    if (v) return v;
+    await sleep(40);
+  }
+  const tail = (s && s.messages || []).slice(-6).map((m) => `${m.kind}${m.agent ? ':' + m.agent : ''}${m.role ? ':' + m.role : ''}${m.ctype ? ':' + m.ctype : ''}${m.status ? '[' + m.status + ']' : ''}${m.text ? ' ' + String(m.text).slice(0, 50).replace(/\n/g, ' ') : ''}${m.err ? ' ERR ' + m.err.slice(0, 120) : ''}`);
+  throw new Error('čas vypršal: ' + what + '\n        wf=' + JSON.stringify(s && s.wf) + ' busy=' + JSON.stringify(s && s.busy) + '\n        ' + tail.join('\n        '));
+}
+const idle = (s) => !s.busy.cl && !s.busy.cx && !s.messages.some((m) => m.kind === 'agent' && m.status === 'running');
+const since = (s, n) => s.messages.slice(n);
+const sysTexts = (ms) => ms.filter((m) => m.kind === 'sys').map((m) => m.key);
+const lastCard = (s, ctype) => [...s.messages].reverse().find((m) => m.kind === 'card' && m.ctype === ctype && (!m.picked || m.ctype === 'summary'));
+
+function assert(c, m) { if (!c) throw new Error(m); }
+function eq(a, b, m) { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m}: očakávané ${JSON.stringify(b)}, je ${JSON.stringify(a)}`); }
+
+async function test(name, fn) {
+  try { await fn(); results.push([true, name]); console.log('  ✓ ' + name); }
+  catch (e) { results.push([false, name, e.message]); console.log('  ✗ ' + name + '\n      ' + e.message); }
+}
+
+// Zmena projektu tam a späť zruší postup a relácie.
+async function reset() {
+  const p2 = path.join(TMP, 'projekt2');
+  fs.mkdirSync(p2, { recursive: true });
+  assert((await req('POST', '/api/project', { path: p2 })).status === 200, 'projekt 2');
+  assert((await state()).wf.active === false, 'postup resetovaný');
+  await setProject();
+}
+
+// Klik na „Dať posúdiť …“ pod poslednou odpoveďou druhého agenta.
+async function reviewBy(r) {
+  const a = r === 'cx' ? 'cl' : 'cx';
+  const s = await state();
+  const m = [...s.messages].reverse().find((x) => x.kind === 'agent' && x.agent === a && x.role === '' && x.status === 'done');
+  assert(m, 'chýba odpoveď na posúdenie');
+  const res = await req('POST', '/api/review', { id: m.id });
+  assert(res.status === 200, 'posúdenie: ' + res.text);
+}
+
+async function setProject() {
+  const r = await req('POST', '/api/project', { path: PROJ });
+  assert(r.status === 200, 'projekt: ' + r.text);
+}
+
+(async () => {
+  console.log('DUO testy (dočasný priečinok ' + TMP + ')\n');
+  ctrl({ scenario: 'agree' });
+  server = await startServer();
+
+  await test('1. Server počúva iba na 127.0.0.1 (test na porte ' + PORT + ', predvolený 4545)', async () => {
+    const lsof = execFileSync('lsof', ['-nP', '-a', '-p', String(server.pid), '-iTCP', '-sTCP:LISTEN']).toString();
+    assert(lsof.includes('127.0.0.1:' + PORT), 'lsof: ' + lsof);
+    assert(!/\*:\d+|0\.0\.0\.0|\[::\]/.test(lsof), 'počúva aj na iných adresách: ' + lsof);
+    const lan = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
+    if (lan) {
+      const err = await req('GET', '/api/state', null, {}, lan.address).then(() => null, (e) => e);
+      assert(err && err.code === 'ECONNREFUSED', 'dostupný cez ' + lan.address);
+    }
+  });
+
+  await test('2. Origin http://example.com → 403 (aj zlý Host)', async () => {
+    eq((await req('GET', '/api/state', null, { Origin: 'http://example.com' })).status, 403, 'GET');
+    eq((await req('POST', '/api/message', { text: 'x', to: ['cl'] }, { Origin: 'http://example.com' })).status, 403, 'POST');
+    eq((await req('GET', '/api/state', null, { Host: 'evil.example:' + PORT })).status, 403, 'Host');
+    eq((await req('GET', '/api/state', null, { Origin: `http://localhost:${PORT}` })).status, 200, 'povolený origin');
+    eq((await req('GET', '/api/state', null, { Origin: `http://127.0.0.1:${PORT}` })).status, 200, 'povolený origin');
+  });
+
+  await test('3. Náhradné CLI sa používajú (health)', async () => {
+    const h = (await req('GET', '/api/health')).json;
+    eq(h.claude, { ok: true, version: '9.9.1' }, 'claude');
+    eq(h.codex, { ok: true, version: '0.99.0' }, 'codex');
+    await setProject();
+  });
+
+  let n0 = 0;
+  await test('5. Celý postup so zhodou → rozhodnutie → implementácia → review → otázka → hotovo', async () => {
+    ctrl({ scenario: 'agree' });
+    await msg('Chcem export do CSV.', ['cl']);
+    let s = await waitFor((s) => idle(s) && s.messages.some((m) => m.kind === 'agent' && m.status === 'done') && s, 8000, 'návrh');
+    eq(s.wf.active, false, 'prvá správa je rozhovor bez fáz');
+    eq(s.messages.find((m) => m.kind === 'agent').role, '', 'bez roly');
+    await reviewBy('cx');
+    s = await waitFor((s) => lastCard(s, 'decision') && s, 8000, 'karta rozhodnutia');
+    eq(s.wf.step, 3, 'fáza Implementácia');
+    const review = s.messages.find((m) => m.role === 'reviewer');
+    eq(review.agent, 'cx', 'posudzovateľ je Codex');
+    eq(review.data.items.map((i) => i.chip), ['ok'], 'čipy posudku');
+    assert(!sysTexts(s.messages).includes('discStart'), 'pri zhode nemá byť diskusia');
+    const card = lastCard(s, 'decision');
+    eq(card.options.map((o) => o.v), ['cl', 'cx'], 'tlačidlá');
+    eq((await decide({ id: card.id, value: 'cl' })).status, 200, 'rozhodnutie');
+    eq((await decide({ id: card.id, value: 'cx' })).status, 409, 'druhé kliknutie sa odmietne');
+    s = await waitFor((s) => lastCard(s, 'question') && idle(s) && s, 8000, 'otázka');
+    const roles = s.messages.filter((m) => m.kind === 'agent').map((m) => `${m.agent}:${m.role}`);
+    eq(roles, ['cl:author', 'cx:reviewer', 'cl:implementing', 'cx:codeReviewer', 'cl:triaging'], 'poradie rolí');
+    const impl = s.messages.find((m) => m.role === 'implementing');
+    eq(impl.diff, [{ path: 'impl.txt', add: 2, del: 0, isNew: true }], 'súhrn zmien');
+    const sy = sysTexts(s.messages);
+    assert(s.messages.some((m) => m.key === 'permission' && m.params.a === 'cl'), 'pill povolenie');
+    assert(s.messages.some((m) => m.key === 'toReviewer' && m.params.a === 'cx'), 'pill code reviewer');
+    eq(s.wf.step, 5, 'fáza Opravy');
+    n0 = s.messages.length;
+  });
+
+  await test('8. Code review: triedenie fix / skip / ask a otázka používateľovi', async () => {
+    let s = await state();
+    const cr = s.messages.find((m) => m.role === 'codeReviewer');
+    eq(cr.data.items.map((i) => i.chip), ['sev:high', 'sev:low', 'sev:medium'], 'závažnosť');
+    eq(cr.data.items[0].text, 'impl.txt:1 – Chýba escapovanie.', 'detail nálezu');
+    const tr = s.messages.find((m) => m.role === 'triaging');
+    eq(tr.data.items.map((i) => i.chip), ['tri:fix', 'tri:skip', 'tri:ask'], 'čipy triedenia');
+    const q = lastCard(s, 'question');
+    eq(q.question, 'Má mať export limit?', 'otázka');
+    eq(q.options.map((o) => o.label), ['Bez limitu', 'Limit 10 000'], 'voľby');
+    eq((await decide({ id: q.id, value: '0' })).status, 200, 'odpoveď');
+    s = await waitFor((s) => s.wf.done && idle(s) && s, 8000, 'hotovo');
+    const fix = s.messages.find((m) => m.role === 'fixing');
+    assert(fix && fix.agent === 'cl', 'opravuje Claude');
+    const fixCall = calls().filter((c) => c.role === 'fix').pop();
+    assert(fixCall.prompt.includes('F1') && fixCall.prompt.includes('Bez limitu') && !/- F2:/.test(fixCall.prompt), 'výzva na opravy');
+    eq(sysTexts(s.messages).pop(), 'done', 'posledný pill');
+    eq([s.wf.active, s.wf.step, s.wf.done], [true, 6, true], 'všetky fázy hotové');
+  });
+
+  await test('7. Iba implementujúci má právo zapisovať (acceptEdits / workspace-write)', async () => {
+    const cs = calls();
+    assert(cs.length >= 6, 'málo volaní');
+    for (const c of cs) {
+      const shouldWrite = c.role === 'implement' || c.role === 'fix';
+      eq(c.write, shouldWrite, `${c.tool} ${c.role} zápis`);
+      if (c.tool === 'claude') {
+        assert(c.args.includes('-p') && c.args.includes('stream-json') && c.args.includes('--verbose'), 'príznaky claude');
+        if (!shouldWrite) assert(c.args.some((a) => a.startsWith('--disallowedTools=') && a.includes('Edit')), 'claude bez Edit');
+      } else {
+        eq(c.args.slice(0, 5), ['exec', '--json', '--skip-git-repo-check', '--sandbox', shouldWrite ? 'workspace-write' : 'read-only'], 'príznaky codex');
+        assert(!c.args.includes('--full-auto'), 'bez --full-auto');
+        if (c.sid) eq(c.args.indexOf('resume'), 5, 'resume až za príznakmi');
+      }
+      eq(c.cwd, fs.realpathSync(PROJ), 'cwd je projekt');
+    }
+  });
+
+  await test('4. Prevod udalostí claude a codex', async () => {
+    const s = await state();
+    const author = s.messages.find((m) => m.role === 'author');
+    eq(author.acts, ['read src/app.js', 'grep "export"'], 'claude tool_use → aktivita');
+    assert(author.text.startsWith('## Návrh: export do CSV'), 'claude text');
+    const cr = s.messages.find((m) => m.role === 'codeReviewer');
+    eq(cr.acts, ['$ git status', '$ git diff'], 'codex command_execution → aktivita');
+    assert(!cr.text.includes('```duo'), 'blok duo sa nezobrazuje');
+    eq(cr.text, 'Našiel som 3 veci:', 'codex agent_message → text');
+    assert(!s.messages.some((m) => m.err), 'varovanie item.type=error nie je chyba');
+    const saved = JSON.parse(fs.readFileSync(path.join(HOME_DIR, 'state.json'), 'utf8'));
+    assert(saved.sessions.cl && saved.sessions.cx, 'session ID uložené');
+    const cs = calls();
+    const cx = cs.filter((c) => c.tool === 'codex');
+    assert(cx.length > 1 && cx.slice(1).every((c) => c.sid === saved.sessions.cx), 'codex pokračuje v relácii (thread_id)');
+    const cl = cs.filter((c) => c.tool === 'claude');
+    assert(cl.length > 1 && cl.slice(1).every((c) => c.sid === saved.sessions.cl), 'claude --resume session_id');
+    const { claudeActivity, commandActivity } = require('../server.js');
+    eq(claudeActivity('Edit', { file_path: '/x/a.js' }).label, 'editing', 'Edit');
+    eq(claudeActivity('Write', { file_path: '/x/a.js' }).label, 'creating', 'Write');
+    eq(commandActivity("/bin/zsh -lc 'npm test'"), { label: 'testing', detail: '$ npm test' }, 'test');
+    eq(commandActivity("/bin/bash -lc 'rg foo src'").label, 'searching', 'rg');
+    eq(commandActivity("/bin/zsh -lc 'cat README.md math.js math.test.js package.json'").label, 'reading', 'cat s test v názve súboru');
+    eq(commandActivity('ls -la && git ls-files | head -50').label, 'searching', 'ls');
+    eq(commandActivity('node --test').label, 'testing', 'node --test');
+    eq(commandActivity('cd app && npm run test').label, 'testing', 'npm run test');
+    eq(commandActivity('node scripts/test-data.js').label, 'running', 'skript s test v názve');
+  });
+
+  await test('Markdown text sa prenáša bez úprav (HTML escapuje UI)', async () => {
+    const s = await state();
+    assert(s.messages.find((m) => m.role === 'author').text.includes('<b>x</b>'), 'surový text');
+  });
+
+  await test('5b. Diskusia so zhodou po 1 kole', async () => {
+    ctrl({ scenario: 'converge' });
+    await reset();
+    const start = (await state()).messages.length;
+    await msg('Nová funkcia.', ['cl']);
+    await waitFor((s) => idle(s) && !s.wf.active && since(s, start).some((m) => m.kind === 'agent' && m.status === 'done'), 8000, 'návrh');
+    await reviewBy('cx');
+    const s = await waitFor((s) => lastCard(s, 'decision') && s, 8000, 'karta');
+    const ms = since(s, start);
+    const sy = sysTexts(ms);
+    eq(sy, ['reviewStart', 'discStart', 'agreeAfter'], 'pilly');
+    eq(ms.filter((m) => m.kind === 'sys').map((m) => m.params), [{ r: 'cx', a: 'cl' }, { n: 2, r: 1, max: 3 }, { r: 1 }], 'parametre pillov');
+    const d = ms.filter((m) => m.role === 'discussion');
+    eq(d.map((m) => m.agent), ['cl', 'cx'], 'najprv autor, potom posudzovateľ');
+    eq(d[0].data.items.map((i) => i.id + ':' + i.chip), ['P1:ok', 'P2:no'], 'kolo 1 Claude');
+    eq(d[1].data.items.map((i) => i.id + ':' + i.chip), ['P2:ok'], 'Codex dostane len otvorený bod');
+    assert(calls().filter((c) => c.role === 'discuss').pop().prompt.includes('- P2 „Formát CSV“'), 'výzva len so sporným bodom');
+  });
+
+  await test('Správa druhému agentovi je iba rozhovor; posúdenie spustí tlačidlo', async () => {
+    ctrl({ scenario: 'agree' });
+    await reset();
+    const start = (await state()).messages.length;
+    const before = calls().length;
+    await msg('Úloha.', ['cl']);
+    await waitFor((s) => idle(s) && since(s, start).some((m) => m.kind === 'agent' && m.status === 'done'), 8000, 'odpoveď');
+    await msg('Čo si o tom myslíš?', ['cx']);
+    let s = await waitFor((s) => idle(s) && since(s, start).filter((m) => m.kind === 'agent' && m.status === 'done').length === 2 && s, 8000, 'odpoveď Codexu');
+    eq(calls().slice(before).filter((c) => c.role === 'review').length, 0, 'žiadne skryté posúdenie');
+    eq(s.wf.active, false, 'bez fáz');
+    const autor = since(s, start).find((m) => m.agent === 'cl');
+    await reviewBy('cx');
+    s = await waitFor((s) => since(s, start).some((m) => m.ctype === 'decision') && idle(s) && s, 8000, 'posúdenie');
+    const rv = calls().slice(before).filter((c) => c.role === 'review');
+    assert(rv.length === 1 && rv[0].tool === 'codex', 'posúdenie po kliknutí');
+    eq((await req('POST', '/api/review', { id: autor.id })).status, 409, 'odpoveď s rolou Autor sa znova posúdiť nedá');
+  });
+
+  await test('Zadanie obom → obaja odpovedia → správa jednému = posúdenie odpovede druhého', async () => {
+    ctrl({ scenario: 'agree' });
+    await reset();
+    const start = (await state()).messages.length;
+    const before = calls().length;
+    await msg('Navrhnite export do CSV.', ['cl', 'cx']);
+    let s = await waitFor((s) => idle(s) && since(s, start).filter((m) => m.kind === 'agent' && m.status === 'done').length === 2 && s, 8000, 'dve odpovede');
+    eq(s.wf.active, false, 'zatiaľ bez fáz');
+    const auth = calls().slice(before).filter((c) => c.role === 'author');
+    eq(auth.map((c) => c.tool).sort(), ['claude', 'codex'], 'obaja dostali zadanie');
+    assert(auth.every((c) => c.prompt.includes('Rovnakú správu dostal aj druhý agent')), 'vedia o sebe');
+    await reviewBy('cx');
+    s = await waitFor((s) => since(s, start).some((m) => m.ctype === 'decision') && idle(s) && s, 8000, 'karta rozhodnutia');
+    const rv = calls().slice(before).filter((c) => c.role === 'review');
+    eq(rv.map((c) => c.tool), ['codex'], 'posudzuje ten, komu ide správa');
+    assert(rv[0].prompt.includes('Agent Claude napísal') && rv[0].prompt.includes('Autor: claude') && !rv[0].prompt.includes('Autor: codex'), 'posudzuje odpoveď druhého agenta');
+    assert(rv[0].prompt.includes('aj vlastný návrh'), 'pripomenie vlastný návrh');
+    const roles = since(s, start).filter((m) => m.kind === 'agent').map((m) => `${m.agent}:${m.role}`);
+    eq(roles.sort(), ['cl:author', 'cx:', 'cx:reviewer'], 'roly');
+    eq(s.wf.step, 3, 'fáza Implementácia');
+  });
+
+  await test('Zadanie obom → správa Claudovi = Claude posudzuje Codex', async () => {
+    ctrl({ scenario: 'agree' });
+    await reset();
+    const start = (await state()).messages.length;
+    const before = calls().length;
+    await msg('Úloha pre oboch.', ['cl', 'cx']);
+    await waitFor((s) => idle(s) && since(s, start).filter((m) => m.kind === 'agent' && m.status === 'done').length === 2, 8000, 'odpovede');
+    await reviewBy('cl');
+    const s = await waitFor((s) => since(s, start).some((m) => m.ctype === 'decision') && idle(s) && s, 8000, 'karta');
+    const rv = calls().slice(before).filter((c) => c.role === 'review');
+    assert(rv.length === 1 && rv[0].tool === 'claude' && rv[0].prompt.includes('Agent Codex napísal'), 'Claude posudzuje Codex');
+    eq(since(s, start).filter((m) => m.role === 'author').map((m) => m.agent), ['cx'], 'autor je Codex');
+  });
+
+  await test('Zadanie obom, jeden zlyhá → pokračuje sa s odpoveďou druhého', async () => {
+    ctrl({ scenario: 'cxfail' });
+    await reset();
+    const start = (await state()).messages.length;
+    const before = calls().length;
+    await msg('Úloha pre oboch.', ['cl', 'cx']);
+    await waitFor((s) => idle(s) && since(s, start).filter((m) => m.kind === 'agent' && m.status !== 'running').length === 2, 8000, 'odpovede');
+    ctrl({ scenario: 'agree' });
+    await reviewBy('cx');
+    const s = await waitFor((s) => since(s, start).some((m) => m.ctype === 'decision') && idle(s) && s, 8000, 'karta');
+    const rv = calls().slice(before).filter((c) => c.role === 'review');
+    assert(rv.length === 1 && rv[0].tool === 'codex' && rv[0].prompt.includes('Agent Claude napísal') && !rv[0].prompt.includes('aj vlastný návrh'), 'Codex posudzuje Claudov návrh ako pri zadaní jednému');
+    assert(since(s, start).some((m) => m.agent === 'cx' && m.errKey === 'exitCode'), 'chyba Codexu je zobrazená');
+  });
+
+  await test('6. Diskusia bez zhody: stop po 3 kolách a prehľad', async () => {
+    await reset();
+    ctrl({ scenario: 'stuck' });
+    const st2 = (await state()).messages.length;
+    await msg('Ďalšia funkcia.', ['cl']);
+    await waitFor((s) => idle(s) && !s.wf.active && since(s, st2).some((m) => m.kind === 'agent' && m.status === 'done'), 8000, 'návrh');
+    await reviewBy('cx');
+    let s = await waitFor((s) => lastCard(s, 'summary') && idle(s) && s, 12000, 'prehľad');
+    const ms = since(s, st2);
+    eq(ms.filter((m) => m.role === 'discussion').length, 6, 'počet diskusných správ (3 kolá × 2)');
+    eq(sysTexts(ms), ['reviewStart', 'discStart', 'round', 'round'], 'pilly kôl');
+    const sum = lastCard(s, 'summary');
+    eq(sum.n, 2, 'počet otvorených bodov');
+    eq(sum.rows.map((r) => [r.id, r.cl, r.cx]), [['P1', 'claude trvá na svojom (P1).', 'codex trvá na svojom (P1).'], ['P2', 'claude trvá na svojom (P2).', 'codex trvá na svojom (P2).']], 'pozície');
+    eq(s.wf.step, 2, 'fáza Diskusia');
+    eq((await decide({ id: sum.id, row: 'P1', value: 'cl' })).status, 200, 'P1');
+    s = await state();
+    assert(!since(s, st2).some((m) => m.ctype === 'decision'), 'ešte nemá byť karta rozhodnutia');
+    eq((await decide({ id: sum.id, row: 'P2', value: 'own', text: 'Oddeľovač ;' })).status, 200, 'P2');
+    s = await waitFor((s) => since(s, st2).some((m) => m.ctype === 'decision') && s, 4000, 'karta rozhodnutia');
+    eq(lastCard(s, 'summary').rows.map((r) => r.picked), ['cl', 'own'], 'rozhodnutia uložené');
+    // Rozhodnutia idú implementujúcemu.
+    ctrl({ scenario: 'agree' });
+    await decide({ id: lastCard(s, 'decision').id, value: 'cx' });
+    await waitFor((s) => lastCard(s, 'question'), 8000, 'otázka');
+    const ic = calls().filter((c) => c.role === 'implement').pop();
+    assert(ic.tool === 'codex' && ic.prompt.includes('Oddeľovač ;') && ic.prompt.includes('podľa agenta Claude'), 'rozhodnutia vo výzve implementujúcemu');
+    await req('POST', '/api/stop', {});
+  });
+
+  await test('9. Neplatný blok duo: jedna opravná výzva, potom stop', async () => {
+    ctrl({ scenario: 'invalid' });
+    const before = calls().length;
+    await reset();
+    const start = (await state()).messages.length;
+    ctrl({ scenario: 'agree' });
+    await msg('Úloha.', ['cl']);
+    await waitFor((s) => idle(s) && since(s, start).some((m) => m.kind === 'agent' && m.status === 'done'), 8000, 'návrh');
+    ctrl({ scenario: 'invalid' });
+    await reviewBy('cx');
+    const s = await waitFor((s) => idle(s) && since(s, start).some((m) => m.role === 'reviewer' && m.status === 'done') && s, 8000, 'posudok');
+    const rv = since(s, start).find((m) => m.role === 'reviewer');
+    eq(rv.invalid, true, 'označené ako neplatné');
+    eq(rv.text, 'Posudok bez platného bloku.', 'text odpovede je zobrazený');
+    const cs = calls().slice(before);
+    eq(cs.filter((c) => c.role === 'repair').length, 1, 'práve jedna opravná výzva');
+    eq(cs.filter((c) => c.role === 'repair')[0].tool, 'codex', 'oprava ide tomu istému agentovi');
+    await sleep(200);
+    const s2 = await state();
+    assert(!sysTexts(since(s2, start)).includes('discStart'), 'automatika sa zastavila');
+    eq(s2.messages.length, s.messages.length, 'nič ďalšie sa nespustilo');
+  });
+
+  await test('Zastaviť: ukončí proces a automatiku, pill „Zastavené“', async () => {
+    await reset();
+    ctrl({ scenario: 'agree', delay: 400 });
+    const start = (await state()).messages.length;
+    await msg('Pomalá úloha.', ['cl']);
+    await waitFor((s) => s.busy.cl, 4000, 'beží');
+    await req('POST', '/api/stop', {});
+    const s = await waitFor((s) => idle(s) && s, 4000, 'zastavené');
+    const ms = since(s, start);
+    eq(ms.find((m) => m.kind === 'agent').status, 'stopped', 'správa zastavená');
+    eq(sysTexts(ms), ['stopped'], 'pill');
+  });
+
+  await test('Správa počas automatického kroku ho zastaví', async () => {
+    ctrl({ scenario: 'stuck', delay: 0 });
+    await reset();
+    const start = (await state()).messages.length;
+    await msg('Úloha.', ['cl']);
+    await waitFor((s) => idle(s) && since(s, start).some((m) => m.kind === 'agent' && m.status === 'done'), 8000, 'návrh');
+    ctrl({ scenario: 'stuck', delay: 400 });
+    await reviewBy('cx');
+    await waitFor((s) => since(s, start).some((m) => m.role === 'discussion' && m.status === 'running'), 8000, 'diskusia beží');
+    ctrl({ scenario: 'stuck', delay: 0 });
+    await msg('Počkaj, zmena.', ['cx']);
+    // Prerušená diskusia: správa ide vybranému agentovi ako upravený návrh (nový postup).
+    const s = await waitFor((s) => idle(s) && since(s, start).filter((m) => m.kind === 'agent' && m.role === '' && m.status === 'done').length === 1 && since(s, start).some((m) => m.role === 'discussion') && s, 8000, 'odpoveď po prerušení');
+    const ms = since(s, start);
+    eq(ms.filter((m) => m.role === 'discussion').map((m) => m.status), ['stopped'], 'diskusia zastavená');
+    eq(ms.filter((m) => m.kind === 'agent').pop().agent, 'cx', 'správa išla vybranému agentovi');
+    eq(s.wf.halted, true, 'postup je zastavený');
+    await sleep(300);
+    assert(!since(await state(), start).some((m) => m.ctype === 'summary'), 'prehľad sa nezobrazil');
+  });
+
+  await test('Prepínač jazyka: agenti dostávajú výzvy v zvolenom jazyku', async () => {
+    ctrl({ scenario: 'agree' });
+    await reset();
+    eq((await req('POST', '/api/lang', { lang: 'xx' })).status, 400, 'neplatný jazyk');
+    eq((await req('POST', '/api/lang', { lang: 'en' })).json.lang, 'en', 'nastavená angličtina');
+    eq((await state()).lang, 'en', 'jazyk v stave');
+    const before = calls().length;
+    const start = (await state()).messages.length;
+    await msg('Task.', ['cl']);
+    await waitFor((s) => idle(s) && since(s, start).some((m) => m.kind === 'agent' && m.status === 'done'), 8000, 'odpoveď');
+    await reviewBy('cx');
+    await waitFor((s) => since(s, start).some((m) => m.ctype === 'decision') && idle(s), 8000, 'posúdenie');
+    const cs = calls().slice(before);
+    assert(cs.find((c) => c.role === 'author').prompt.includes('Write in English'), 'návrh po anglicky');
+    assert(cs.find((c) => c.role === 'review').prompt.includes('in the role REVIEWER') && cs.find((c) => c.role === 'review').prompt.includes('Review this proposal.'), 'posúdenie po anglicky');
+    eq((await req('POST', '/api/lang', { lang: 'sk' })).json.lang, 'sk', 'späť slovenčina');
+  });
+
+  await test('10. Obnovenie stránky a reštart servera: celá história', async () => {
+    ctrl({ scenario: 'agree', delay: 500 });
+    const s1 = await state();
+    // SSE snímka obsahuje celú históriu
+    const snap = await new Promise((resolve, reject) => {
+      const r = http.get({ host: '127.0.0.1', port: PORT, path: '/api/events' }, (res) => {
+        let d = '';
+        res.on('data', (c) => { d += c; const m = d.match(/data: (.*)\n\n/); if (m) { r.destroy(); resolve(JSON.parse(m[1])); } });
+      });
+      r.on('error', (e) => { if (e.code !== 'ECONNRESET') reject(e); });
+    });
+    eq(snap.messages.length, s1.messages.length, 'SSE snímka');
+    await msg('Úloha počas reštartu.', ['cl']);
+    await waitFor((s) => s.busy.cl, 4000, 'beží');
+    await sleep(300);
+    const before = await state();
+    await stopServer(server);
+    server = await startServer();
+    const after = await state();
+    eq(after.messages.length, before.messages.length, 'počet správ po reštarte');
+    eq(after.messages.map((m) => m.id), before.messages.map((m) => m.id), 'tie isté správy');
+    const last = after.messages.filter((m) => m.kind === 'agent').pop();
+    eq(last.status, 'stopped', 'bežiaca správa je po reštarte zastavená');
+    eq(after.project, PROJ, 'projekt zachovaný');
+    ctrl({ scenario: 'agree', delay: 0 });
+  });
+
+  await test('Nový chat vymaže históriu, postup aj relácie, projekt ostane', async () => {
+    ctrl({ scenario: 'agree', delay: 400 });
+    await msg('Úloha.', ['cl']);
+    await waitFor((s) => s.busy.cl, 4000, 'beží');
+    eq((await req('POST', '/api/new', {})).status, 200, 'POST /api/new');
+    const s = await state();
+    eq(s.messages.length, 0, 'žiadne správy');
+    eq(s.wf.active, false, 'žiadny postup');
+    eq(s.busy, { cl: false, cx: false }, 'agenti zastavení');
+    eq(s.project, PROJ, 'projekt ostal');
+    const saved = JSON.parse(fs.readFileSync(path.join(HOME_DIR, 'state.json'), 'utf8'));
+    eq([saved.messages.length, saved.sessions], [0, { cl: null, cx: null }], 'uložený stav');
+    ctrl({ scenario: 'agree', delay: 0 });
+  });
+
+  await test('Výber priečinka (okno macOS) nastaví projekt', async () => {
+    await stopServer(server);
+    const picked = path.join(TMP, 'vybrany');
+    fs.mkdirSync(picked, { recursive: true });
+    server = await startServer({ DUO_FAKE_PICK: picked });
+    const r = await req('POST', '/api/pick', {});
+    eq([r.status, r.json.project], [200, picked], 'vybraný priečinok');
+    await stopServer(server);
+    server = await startServer({ DUO_FAKE_PICK: '' });
+    const c = await req('POST', '/api/pick', {});
+    eq([c.status, c.json.cancelled, (await state()).project], [200, true, picked], 'zrušenie nič nezmení');
+  });
+
+  await test('Chýbajúce CLI → chyba v chate', async () => {
+    await stopServer(server);
+    const fakeHome = path.join(TMP, 'home');
+    fs.mkdirSync(fakeHome, { recursive: true });
+    server = await startServer({ HOME: fakeHome, PATH: '/usr/bin:/bin', DUO_BIN_DIR: path.join(TMP, 'empty') });
+    const start = (await state()).messages.length;
+    await msg('Ahoj', ['cx']);
+    const s = await waitFor((s) => idle(s) && since(s, start).some((m) => m.errKey) && s, 5000, 'chyba');
+    eq(since(s, start).find((m) => m.errKey).errKey, 'notFoundCx', 'správa');
+    const h = (await req('GET', '/api/health')).json;
+    eq(h.codex.ok, false, 'health codex nenájdené');
+  });
+
+  await stopServer(server);
+  const ok = results.filter((r) => r[0]).length;
+  console.log(`\n${ok} z ${results.length} testov prešlo.`);
+  if (ok === results.length) fs.rmSync(TMP, { recursive: true, force: true });
+  process.exit(ok === results.length ? 0 : 1);
+})().catch(async (e) => {
+  console.error(e);
+  await stopServer(server);
+  process.exit(1);
+});

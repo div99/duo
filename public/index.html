@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="sk" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DUO</title>
+<link rel="icon" href="/logo.svg?v=2" type="image/svg+xml">
+<script>try { if (localStorage.getItem('duo.theme') === 'dark') document.documentElement.dataset.theme = 'dark'; } catch {}</script>
+<style>
+@font-face{font-family:Geist;src:url(/fonts/Geist-Variable.woff2) format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+@font-face{font-family:"Geist Mono";src:url(/fonts/GeistMono-Variable.woff2) format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141414);--side:light-dark(#f6f6f4,#1c1c1c);--ink:light-dark(#1a1a1a,#ececec);--mute:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#e6e6e2,#2c2c2c);--bub:light-dark(#f1f1ee,#232323);--cl:#c8643f;--cx:#10a37f;--ok:light-dark(#1f7a45,#4cc47e);--okb:light-dark(#e7f5ec,#173322);--no:light-dark(#b3261e,#ff7b72);--nob:light-dark(#fbe9e7,#3a1d1b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{-webkit-font-smoothing:antialiased;font-feature-settings:"ss01" 0;background:var(--bg);color:var(--ink);font:15px/1.55 Geist,-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;overflow:hidden;display:flex;flex-direction:column;position:fixed;inset:0}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.top{display:flex;align-items:center;gap:16px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--side);flex-wrap:wrap}
+.proj{font-size:13px;color:var(--mute);white-space:nowrap}
+.proj b{color:var(--ink);font-weight:600}
+.steps{display:flex;gap:4px;flex-wrap:wrap;flex:1;justify-content:center}
+.st{flex:none;font-size:12px;padding:4px 10px;border-radius:99px;color:var(--mute);white-space:nowrap;transition:background .2s,color .2s}
+.st.on{background:var(--ink);color:var(--bg)}
+.st.done{color:var(--ink)}
+.st.done::before{content:"✓ ";}
+.thread{flex:1 1 0;min-height:0;overflow-y:auto;scroll-behavior:smooth;display:flex;flex-direction:column}
+.col{max-width:760px;margin:0 auto;padding:24px 16px 32px;display:flex;flex-direction:column;gap:20px;width:100%;flex:1 0 auto}
+.msg{display:flex;gap:12px;animation:in .22s ease-out}
+.msg.me{justify-content:flex-end}
+.me .body{background:var(--bub);border-radius:16px 16px 4px 16px;padding:10px 14px;max-width:80%}
+.to{font-size:12px;color:var(--mute);margin-bottom:2px;text-align:right}
+.av{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:13px}
+.av.cl{background:var(--cl)}.av.cx{background:var(--cx)}
+.ag{flex:1}
+.hd{display:flex;align-items:baseline;gap:8px;margin-bottom:4px}
+.hd b{font-weight:600}
+.role{font-size:12px;color:var(--mute)}
+.act{font-size:13px;color:var(--mute);border:0;background:none;padding:2px 0;display:flex;align-items:center;gap:6px;text-align:left}
+.act .sp{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--mute);border-top-color:transparent;animation:spin .8s linear infinite}
+.act.end .sp{display:none}
+.log{margin:4px 0 6px;padding-left:12px;border-left:2px solid var(--line);font:12px/1.7 "Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--mute);display:none}
+.log.open{display:block}
+.txt>*{animation:in .25s ease-out}
+.txt p{margin:6px 0}
+.txt h4{margin:12px 0 4px;font-size:15px}
+.txt ul{margin:6px 0;padding-left:20px}
+.txt code{font:13px "Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bub);padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+.pts{border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:8px 0}
+.pt{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:start;padding:10px 12px;border-top:1px solid var(--line)}
+.pt:first-child{border-top:0}
+.pid{font:600 12px "Geist Mono",ui-monospace,Menlo,monospace;color:var(--mute);padding-top:2px}
+.pt small{display:block;color:var(--mute);font-size:13px}
+.chip{font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;white-space:nowrap}
+.chip.ok{background:var(--okb);color:var(--ok)}.chip.no{background:var(--nob);color:var(--no)}
+.chip.lo{background:var(--bub);color:var(--mute)}
+.sys{align-self:center;font-size:13px;color:var(--mute);background:var(--side);border:1px solid var(--line);border-radius:99px;padding:4px 14px;text-align:center;animation:in .22s}
+.card{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--side);animation:in .22s}
+.card p{margin:0 0 10px}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.btns button{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:9px 14px;min-height:44px;display:flex;align-items:center;gap:8px;transition:border-color .15s}
+.btns button:hover{border-color:var(--ink)}
+.btns button.pick{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btns button:disabled{cursor:default}
+.btns button:disabled:not(.pick):hover{border-color:var(--line)}
+.btns .av{width:20px;height:20px;font-size:11px}
+.diff{font:12px/1.6 "Geist Mono",ui-monospace,Menlo,monospace;background:var(--bub);border-radius:8px;padding:8px 10px;margin:6px 0;overflow-x:auto;white-space:pre}
+.add{color:var(--ok)}.del{color:var(--no)}
+.comp{border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom,0px));background:var(--bg)}
+.box{transition:border-color .15s;max-width:760px;margin:0 auto;display:flex;align-items:flex-end;gap:10px;border:1px solid var(--line);border-radius:16px;padding:8px 8px 8px 10px}
+.who{display:flex;gap:6px;padding-bottom:1px}
+.ic{width:34px;height:34px;border-radius:50%;border:0;padding:0;position:relative;display:grid;place-items:center;font-weight:700;color:#fff;background:#b9b9b4;transition:background .2s,transform .15s}
+.ic.sel.cl{background:var(--cl)}.ic.sel.cx{background:var(--cx)}
+.ic:active{transform:scale(.94)}
+.ic.busy::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid currentColor;animation:pulse 1.4s ease-out infinite}
+.ic.cl.busy{color:var(--cl)}.ic.cx.busy{color:var(--cx)}
+.ic:disabled{cursor:default}
+.ic:disabled:active{transform:none}
+textarea{flex:1;border:0;resize:none;background:transparent;color:var(--ink);font:16px/24px inherit;font-family:inherit;padding:6px 0;min-height:36px;max-height:120px;outline:none;display:block}
+textarea:focus-visible{outline:none}
+.box:focus-within{border-color:var(--mute)}
+.send{width:36px;height:36px;border-radius:50%;border:0;background:var(--ink);color:var(--bg);display:grid;place-items:center;flex:none}
+.send:disabled{opacity:.3;cursor:default}
+.intro{margin:auto;max-width:420px;text-align:center;padding:48px 16px}
+.intro h1{font-size:32px;line-height:1.1;letter-spacing:-.02em;margin:0 0 8px}
+.brand{display:inline-flex;align-items:center;gap:12px;margin:0 0 14px;font-size:40px;font-weight:600;letter-spacing:-.05em;line-height:1}
+.brand svg{width:44px;height:44px;display:block}
+.tmark{display:flex;align-items:center;gap:7px;font-weight:600;font-size:15px;letter-spacing:-.04em;color:var(--ink);flex:none}
+.tmark svg{width:22px;height:22px;display:block}
+.intro p{color:var(--mute);margin:0 0 20px}
+@keyframes in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{0%{opacity:.7;transform:scale(.92)}100%{opacity:0;transform:scale(1.25)}}
+
+/* Komponenty z komponenty.html */
+.stop{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:2px 10px;font-size:12px;min-height:28px;margin-left:auto;transition:border-color .15s}
+.stop:hover{border-color:var(--ink)}
+.rvbtn{margin-top:10px;display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--bg);border-radius:99px;padding:4px 14px 4px 4px;font-size:13px;min-height:32px;animation:in .22s;transition:border-color .15s}
+.rvbtn:hover{border-color:var(--ink)}
+.rvbtn:disabled{opacity:.5;cursor:default}
+.rvbtn .av{width:24px;height:24px;font-size:11px}
+.err{color:var(--no);background:var(--nob);border-radius:10px;padding:10px 12px;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
+.reply{display:flex;gap:8px;margin-top:10px;align-items:center}
+.reply input{flex:1;font:16px inherit;font-family:inherit;border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:var(--bg);color:var(--ink)}
+.reply input:disabled{color:var(--mute)}
+.sum{width:100%;border-collapse:collapse;font-size:14px}
+.sum th,.sum td{text-align:left;padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}
+.sum th{font-size:12px;color:var(--mute);font-weight:600;border-top:0}
+.health{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.hp{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
+.hp.bad{color:var(--no);border-color:currentColor}
+.thm{flex:none;width:32px;height:32px;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--mute);display:grid;place-items:center;padding:0;transition:border-color .15s,color .15s}
+.thm:hover{border-color:var(--ink);color:var(--ink)}
+.lang{flex:none;display:flex;align-items:center;height:32px;padding:2px;border:1px solid var(--line);border-radius:99px;background:var(--bg)}
+.lang button{border:0;background:none;height:26px;min-width:34px;padding:0 9px;border-radius:99px;font-size:12px;font-weight:600;color:var(--mute);transition:background .15s,color .15s}
+.lang button:hover{color:var(--ink)}
+.lang button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.thm svg{display:block}
+.raw{font-size:12px;color:var(--mute);margin-top:6px}
+
+/* Doplnky aplikácie */
+.steps:empty{display:none}
+.proj{display:flex;align-items:center;gap:4px;max-width:34%;flex:0 1 auto}
+.health{flex:none}
+.proj>span{margin-right:3px}
+.steps{scrollbar-width:none}.steps::-webkit-scrollbar{display:none}
+.proj .path{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%;text-align:left}
+.proj .path{font:inherit;font-weight:600;color:var(--ink);background:none;border:0;padding:2px 4px;margin:-2px 0;border-radius:6px}
+.proj .path:hover{background:var(--bub)}
+.proj .path[aria-busy=true]{color:var(--mute)}
+.proj input{font:500 13px Geist,-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:0 10px;height:30px;width:min(360px,60vw);outline:none;transition:border-color .15s}
+.proj input:focus,.proj input:focus-visible{outline:none;border-color:var(--mute)}
+.proj input[aria-invalid=true],.proj input[aria-invalid=true]:focus{border-color:var(--no)}
+.proj .perr{color:var(--no);margin-left:8px}
+.utxt{white-space:pre-wrap;overflow-wrap:anywhere}
+.ic img{width:18px;height:18px;display:block;pointer-events:none}
+.av img{width:60%;height:60%;display:block}
+.act[hidden]{display:none}
+.txt:empty{display:none}
+.txt>:first-child{margin-top:0}
+.txt h3{margin:14px 0 4px;font-size:16px}
+.txt h4+*,.txt h3+*{margin-top:4px}
+.txt ol{margin:6px 0;padding-left:22px}
+.txt li{margin:2px 0}
+.txt li>ul,.txt li>ol{margin:2px 0}
+.txt pre{font:12px/1.6 "Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bub);border-radius:8px;padding:8px 10px;margin:6px 0;overflow-x:auto}
+.txt pre code{background:none;padding:0;font-size:12px;overflow-wrap:normal}
+.txt blockquote{margin:6px 0;padding-left:12px;border-left:2px solid var(--line);color:var(--mute)}
+.txt hr{border:0;border-top:1px solid var(--line);margin:12px 0}
+.txt a{color:inherit;text-decoration:underline;text-underline-offset:2px}
+.txt .tbl{border:1px solid var(--line);border-radius:12px;overflow-x:auto;margin:8px 0}
+.txt table{width:100%;border-collapse:collapse;font-size:14px}
+.txt th,.txt td{text-align:left;padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}
+.txt th{font-size:12px;color:var(--mute);font-weight:600;border-top:0}
+.card .sum{margin:0 0 10px}
+.card .lab{font-size:12px;color:var(--mute);margin:12px 0 6px;font-family:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+.card .ans{font-size:13px;color:var(--mute);margin-top:8px}
+.sum .pidc{font:600 12px "Geist Mono",ui-monospace,Menlo,monospace;color:var(--mute);margin-right:4px}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}.thread{scroll-behavior:auto}}
+@media(max-width:600px){.top{gap:8px}.health{display:none}.tmark span{display:none}.proj{flex:1 1 0;max-width:none}.steps{order:3;flex-basis:100%;justify-content:flex-start;overflow-x:auto;flex-wrap:nowrap}.me .body{max-width:92%}.proj span{display:none}
+  .sum.stack thead{display:none}.sum.stack tr{display:block;border-top:1px solid var(--line)}.sum.stack tr:first-child{border-top:0}.sum.stack td{display:block;border-top:0;padding:4px 0}.sum.stack td::before{content:attr(data-l);display:block;font-size:12px;color:var(--mute);font-weight:600}.sum.stack tr{padding:6px 0}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="tmark" aria-label="DUO"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><defs><mask id="mk-top"><rect width="48" height="48" fill="#fff"/><rect x="15.5" y="15.5" width="29" height="29" rx="9.5" fill="#000"/></mask></defs><rect x="5" y="5" width="26" height="26" rx="8" fill="var(--cl)" mask="url(#mk-top)"/><rect x="17" y="17" width="26" height="26" rx="8" fill="var(--cx)"/></svg><span>duo</span></div>
+  <div class="proj"><span id="projLbl">Projekt</span><button class="path" id="path" type="button">…</button></div>
+  <nav class="steps" id="steps"></nav>
+  <div class="health" id="health"></div>
+  <div class="lang" id="lang" role="group"><button type="button" data-l="sk" lang="sk">SK</button><button type="button" data-l="en" lang="en">EN</button></div>
+  <button class="thm" id="new" type="button"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
+  <button class="thm" id="thm" type="button"></button>
+</header>
+<main class="thread" id="thread" aria-live="polite"><div class="col" id="col"></div></main>
+<footer class="comp">
+  <div class="box">
+    <div class="who">
+      <button class="ic cl" id="ic-cl" type="button" aria-pressed="false" aria-label="Claude">C</button>
+      <button class="ic cx" id="ic-cx" type="button" aria-pressed="false" aria-label="Codex">X</button>
+    </div>
+    <label class="vh" for="ta" id="taLbl">Správa</label>
+    <textarea id="ta" rows="1"></textarea>
+    <button class="send" id="send" type="button" disabled>
+      <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+</footer>
+<script>
+'use strict';
+{
+const $ = (id) => document.getElementById(id);
+const col = $('col'), thread = $('thread'), ta = $('ta'), sendBtn = $('send');
+const N = { cl: 'Claude', cx: 'Codex' };
+const L = { cl: 'C', cx: 'X' };
+// ---------- jazyky (SK / EN) ----------
+const plSk = (n, a, b, c) => (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
+const plEn = (n, a, b) => (n === 1 ? a : b);
+const I18N = {
+  sk: {
+    project: 'Projekt', projectFolder: 'Priečinok projektu',
+    pathTitle: (p) => `${p} – kliknutím vyberieš iný priečinok (pravým klikom napíšeš cestu)`,
+    steps: ['Návrh', 'Posúdenie', 'Diskusia', 'Implementácia', 'Review', 'Opravy'], stepsAria: 'Fázy', healthAria: 'Stav nástrojov', langAria: 'Jazyk',
+    newChat: 'Nový chat', newChatConfirm: 'Začať nový chat? Celá história sa vymaže a agenti začnú novú konverzáciu.',
+    message: 'Správa', placeholder: 'Napíš správu…', send: 'Odoslať',
+    intro: 'Vyber agenta ikonou dole a napíš, čo chceš urobiť.', notFound: 'nenájdené', working: 'pracuje',
+    stepsLabel: (n) => `${n} ${plSk(n, 'krok', 'kroky', 'krokov')} · zobraziť`,
+    stop: 'Zastaviť', stoppedNote: 'Zastavené.', invalidNote: 'Odpoveď nemala platný výsledok. Automatický postup sa zastavil – pokračuj správou.',
+    reviewBtn: (r) => (r === 'cx' ? 'Dať posúdiť Codexu' : 'Dať posúdiť Claudovi'),
+    asks: (a) => `${N[a]} sa pýta:`, ownAnswer: 'Alebo odpovedz vlastnými slovami…', ownDecision: 'Alebo napíš vlastné rozhodnutie…',
+    summary: (n) => `Po 3 kolách ${plSk(n, 'zostal', 'zostali', 'zostalo')} ${n} ${plSk(n, 'bod', 'body', 'bodov')} bez zhody.`, decide: 'Rozhodni:', point: 'Bod',
+    asAgent: (a) => (a === 'cl' ? 'Podľa Clauda' : 'Podľa Codexu'),
+    whoImplements: 'Kto bude implementovať?', implements: (a) => `Implementuje ${N[a]}`,
+    lightMode: 'Svetlý režim', darkMode: 'Tmavý režim', toLight: 'Prepnúť na svetlý režim', toDark: 'Prepnúť na tmavý režim',
+    role: { author: 'Autor', reviewer: 'Posudzovateľ', discussion: 'Diskusia', implementing: 'Implementuje', codeReviewer: 'Code reviewer', triaging: 'Posudzuje nálezy', fixing: 'Opravuje' },
+    act: { working: 'Pracuje…', reading: 'Číta súbor…', searching: 'Hľadá v projekte…', running: 'Spúšťa príkaz…', testing: 'Spúšťa testy…', editing: 'Upravuje súbor…', creating: 'Vytvára súbor…', readingWeb: 'Číta stránku…', searchingWeb: 'Hľadá na webe…', planning: 'Plánuje kroky…', delegating: 'Deleguje úlohu…', fixingFormat: 'Opravuje formát odpovede…' },
+    chip: { ok: 'zhoda', no: 'nezhoda', 'sev:high': 'vysoká', 'sev:medium': 'stredná', 'sev:low': 'nízka', 'tri:fix': 'opraviť', 'tri:skip': 'preskočiť', 'tri:ask': 'opýtať sa' },
+    triTitle: { 'tri:fix': 'Opravím', 'tri:skip': 'Preskočím', 'tri:ask': 'Otázka' },
+    sys: {
+      reviewStart: (p) => `${N[p.r]} posudzuje ${p.a === 'cl' ? 'Claudov' : 'Codexov'} návrh`,
+      discStart: (p) => `Diskusia o ${p.n} ${plSk(p.n, 'spornom bode', 'sporných bodoch', 'sporných bodoch')} · kolo 1 z ${p.max}`,
+      round: (p) => `Kolo ${p.r} z ${p.max}`,
+      agreeAfter: (p) => `Zhoda na všetkých bodoch po ${p.r} ${plSk(p.r, 'kole', 'kolách', 'kolách')}`,
+      permission: (p) => `${N[p.a]} dostal povolenie upravovať súbory`,
+      toReviewer: (p) => `${N[p.a]} prepnutý do roly code reviewer`,
+      done: () => 'Hotovo', stopped: () => 'Zastavené',
+      projectChanged: (p) => `Projekt zmenený na ${p.path}`, internalError: (p) => `Vnútorná chyba: ${p.msg}`,
+    },
+    err: {
+      notFoundCl: 'Príkaz „claude“ sa nenašiel. Nainštaluj Claude Code a prihlás sa príkazom claude.',
+      notFoundCx: 'Príkaz „codex“ sa nenašiel. Nainštaluj Codex CLI a prihlás sa príkazom codex login.',
+      spawnFail: 'Proces sa nepodarilo spustiť.', agentError: (p) => `${N[p.a]} skončil s chybou.`, exitCode: (p) => `${p.bin} skončil s kódom ${p.code}.`,
+    },
+    api: {
+      decisionInvalid: 'Rozhodnutie už neplatí.', invalidChoice: 'Neplatná voľba.', cannotReview: 'Túto odpoveď sa nedá posúdiť.', missingText: 'Chýba text alebo príjemca.',
+      pickerOpen: 'Okno na výber priečinka je už otvorené.', pickerMacOnly: 'Výber priečinka funguje iba na macOS.', pickerFail: 'Okno na výber priečinka sa nepodarilo otvoriť.',
+      folderMissing: 'Priečinok neexistuje.', notFolder: 'Toto nie je priečinok.', noServer: 'Server neodpovedá.',
+    },
+  },
+  en: {
+    project: 'Project', projectFolder: 'Project folder',
+    pathTitle: (p) => `${p} – click to choose another folder (right-click to type a path)`,
+    steps: ['Proposal', 'Review', 'Discussion', 'Implementation', 'Code review', 'Fixes'], stepsAria: 'Steps', healthAria: 'Tool status', langAria: 'Language',
+    newChat: 'New chat', newChatConfirm: 'Start a new chat? The whole history will be deleted and the agents will start a new conversation.',
+    message: 'Message', placeholder: 'Write a message…', send: 'Send',
+    intro: 'Pick an agent with the icon below and write what you want to do.', notFound: 'not found', working: 'working',
+    stepsLabel: (n) => `${n} ${plEn(n, 'step', 'steps')} · show`,
+    stop: 'Stop', stoppedNote: 'Stopped.', invalidNote: 'The answer had no valid result. The automatic workflow stopped – continue with a message.',
+    reviewBtn: (r) => `Ask ${N[r]} to review`,
+    asks: (a) => `${N[a]} asks:`, ownAnswer: 'Or answer in your own words…', ownDecision: 'Or write your own decision…',
+    summary: (n) => `After 3 rounds, ${n} ${plEn(n, 'point is', 'points are')} still disputed.`, decide: 'Decide:', point: 'Point',
+    asAgent: (a) => `As ${N[a]} says`,
+    whoImplements: 'Who will implement it?', implements: (a) => `${N[a]} implements`,
+    lightMode: 'Light mode', darkMode: 'Dark mode', toLight: 'Switch to light mode', toDark: 'Switch to dark mode',
+    role: { author: 'Author', reviewer: 'Reviewer', discussion: 'Discussion', implementing: 'Implementing', codeReviewer: 'Code reviewer', triaging: 'Assessing findings', fixing: 'Fixing' },
+    act: { working: 'Working…', reading: 'Reading a file…', searching: 'Searching the project…', running: 'Running a command…', testing: 'Running tests…', editing: 'Editing a file…', creating: 'Creating a file…', readingWeb: 'Reading a web page…', searchingWeb: 'Searching the web…', planning: 'Planning steps…', delegating: 'Delegating a task…', fixingFormat: 'Fixing the answer format…' },
+    chip: { ok: 'agree', no: 'disagree', 'sev:high': 'high', 'sev:medium': 'medium', 'sev:low': 'low', 'tri:fix': 'fix', 'tri:skip': 'skip', 'tri:ask': 'ask' },
+    triTitle: { 'tri:fix': 'Will fix', 'tri:skip': 'Will skip', 'tri:ask': 'Question' },
+    sys: {
+      reviewStart: (p) => `${N[p.r]} is reviewing ${N[p.a]}'s proposal`,
+      discStart: (p) => `Discussion of ${p.n} disputed ${plEn(p.n, 'point', 'points')} · round 1 of ${p.max}`,
+      round: (p) => `Round ${p.r} of ${p.max}`,
+      agreeAfter: (p) => `Agreement on all points after ${p.r} ${plEn(p.r, 'round', 'rounds')}`,
+      permission: (p) => `${N[p.a]} got permission to edit files`,
+      toReviewer: (p) => `${N[p.a]} switched to the code reviewer role`,
+      done: () => 'Done', stopped: () => 'Stopped',
+      projectChanged: (p) => `Project changed to ${p.path}`, internalError: (p) => `Internal error: ${p.msg}`,
+    },
+    err: {
+      notFoundCl: 'The command "claude" was not found. Install Claude Code and log in with the command claude.',
+      notFoundCx: 'The command "codex" was not found. Install Codex CLI and log in with the command codex login.',
+      spawnFail: 'Could not start the process.', agentError: (p) => `${N[p.a]} ended with an error.`, exitCode: (p) => `${p.bin} exited with code ${p.code}.`,
+    },
+    api: {
+      decisionInvalid: 'This decision is no longer valid.', invalidChoice: 'Invalid choice.', cannotReview: 'This answer cannot be reviewed.', missingText: 'Missing text or recipient.',
+      pickerOpen: 'The folder picker is already open.', pickerMacOnly: 'The folder picker works only on macOS.', pickerFail: 'Could not open the folder picker.',
+      folderMissing: 'The folder does not exist.', notFolder: 'This is not a folder.', noServer: 'The server does not respond.',
+    },
+  },
+};
+let LANG = 'sk';
+const T = () => I18N[LANG];
+const fmt = (v, p) => (typeof v === 'function' ? v(p || {}) : v || '');
+const apiErr = (k) => T().api[k] || k;
+const sysText = (m) => (m.key && T().sys[m.key] ? T().sys[m.key](m.params || {}) : m.text || '');
+const errText = (m) => [m.errKey ? fmt(T().err[m.errKey], m.errParams) : '', m.err || ''].filter(Boolean).join('\n\n');
+const SEND_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+const S = { msgs: new Map(), busy: { cl: false, cx: false }, icons: { cl: null, cx: null }, project: '', projectLabel: '', sel: loadSel(), health: null };
+const openLogs = new Set();
+const els = new Map();
+
+function loadSel() {
+  try { const v = JSON.parse(localStorage.getItem('duo.sel')); if (Array.isArray(v) && v.length && v.every((a) => a === 'cl' || a === 'cx')) return v; } catch {}
+  return ['cl'];
+}
+
+// ---------- pomocné ----------
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const frag = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
+const avatar = (a, cls = '') => `<span class="av ${a} ${cls}" aria-hidden="true">${S.icons[a] ? `<img src="${S.icons[a]}" alt="">` : L[a]}</span>`;
+
+async function api(path, body) {
+  try {
+    const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? { ok: true, ...j } : { ok: false, error: apiErr(j.error || String(r.status)) };
+  } catch { return { ok: false, error: apiErr('noServer') }; }
+}
+
+// ---------- Markdown (všetko HTML sa escapuje) ----------
+function inl(src) {
+  const codes = [];
+  let s = String(src).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  s = esc(s);
+  s = s.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
+  s = s.replace(/\*\*(?=\S)([^\n]*?\S)\*\*/g, '<b>$1</b>').replace(/__(?=\S)([^\n]*?\S)__/g, '<b>$1</b>');
+  s = s.replace(/(^|[^*\w])\*(?=[^\s*])([^*\n]*?[^\s*])\*(?!\*)/g, '$1<i>$2</i>');
+  s = s.replace(/(^|[^_\w])_(?=[^\s_])([^_\n]*?[^\s_])_(?![_\w])/g, '$1<i>$2</i>');
+  s = s.replace(/~~(?=\S)([^\n]*?\S)~~/g, '<s>$1</s>');
+  return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${esc(codes[+i])}</code>`);
+}
+const RE_FENCE = /^\s*(`{3,}|~{3,})(.*)$/, RE_HEAD = /^(#{1,6})\s+(.*?)\s*#*\s*$/, RE_HR = /^\s*([-*_])(\s*\1){2,}\s*$/;
+const RE_LI = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/, RE_QUOTE = /^\s*>/, RE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const cells = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
+
+function md(src) {
+  const lines = String(src || '').replace(/\r\n?/g, '\n').replace(/\u0000/g, '').split('\n');
+  const out = [];
+  let i = 0;
+  const isBlockStart = (l, next) => RE_FENCE.test(l) || RE_HEAD.test(l) || RE_HR.test(l) || RE_LI.test(l) || RE_QUOTE.test(l) || (l.includes('|') && next != null && RE_SEP.test(next));
+  while (i < lines.length) {
+    const l = lines[i];
+    if (!l.trim()) { i++; continue; }
+    let m;
+    if ((m = l.match(RE_FENCE))) {
+      const f = m[1], buf = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith(f)) buf.push(lines[i++]);
+      i++;
+      out.push(`<pre><code>${esc(buf.join('\n'))}</code></pre>`);
+      continue;
+    }
+    if ((m = l.match(RE_HEAD))) { const h = m[1].length <= 2 ? 'h3' : 'h4'; out.push(`<${h}>${inl(m[2])}</${h}>`); i++; continue; }
+    if (RE_HR.test(l)) { out.push('<hr>'); i++; continue; }
+    if (l.includes('|') && i + 1 < lines.length && RE_SEP.test(lines[i + 1])) {
+      const head = cells(l);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim()) rows.push(cells(lines[i++]));
+      out.push(`<div class="tbl"><table><thead><tr>${head.map((c) => `<th>${inl(c)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${head.map((_, k) => `<td>${inl(r[k] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`);
+      continue;
+    }
+    if (RE_QUOTE.test(l)) {
+      const buf = [];
+      while (i < lines.length && RE_QUOTE.test(lines[i])) buf.push(lines[i++].replace(/^\s*>\s?/, ''));
+      out.push(`<blockquote>${md(buf.join('\n')).join('')}</blockquote>`);
+      continue;
+    }
+    if (RE_LI.test(l)) {
+      const items = [];
+      while (i < lines.length) {
+        const x = lines[i];
+        const mm = x.match(RE_LI);
+        if (mm) { items.push({ ind: mm[1].replace(/\t/g, '    ').length, ord: /\d/.test(mm[2]), start: parseInt(mm[2], 10), text: mm[3] }); i++; continue; }
+        if (x.trim() && /^\s{2,}/.test(x) && items.length) { items[items.length - 1].text += '\n' + x.trim(); i++; continue; }
+        if (!x.trim() && i + 1 < lines.length && RE_LI.test(lines[i + 1])) { i++; continue; }
+        break;
+      }
+      let h = '';
+      const stack = [];
+      for (const it of items) {
+        while (stack.length && it.ind < stack[stack.length - 1].ind) h += '</li></' + stack.pop().tag + '>';
+        const top = stack[stack.length - 1];
+        if (!top || it.ind > top.ind) {
+          const tag = it.ord ? 'ol' : 'ul';
+          stack.push({ ind: it.ind, tag });
+          h += `<${tag}${it.ord && it.start > 1 ? ` start="${it.start}"` : ''}>`;
+        } else h += '</li>';
+        h += '<li>' + inl(it.text).replace(/\n/g, '<br>');
+      }
+      while (stack.length) h += '</li></' + stack.pop().tag + '>';
+      out.push(h);
+      continue;
+    }
+    const buf = [l];
+    i++;
+    while (i < lines.length && lines[i].trim() && !isBlockStart(lines[i], lines[i + 1])) buf.push(lines[i++]);
+    out.push(`<p>${buf.map(inl).join('<br>')}</p>`);
+  }
+  return out;
+}
+// Odstráni blok duo (aj neúplný počas písania).
+const stripDuo = (t) => String(t || '').replace(/```duo[^\n]*\n[\s\S]*?```/g, '').replace(/```duo[\s\S]*$/, '').trim();
+
+// ---------- horný panel ----------
+// Tlačidlo „Dať posúdiť …“ pod poslednou odpoveďou každého agenta (mimo bežiaceho postupu).
+function reviewableIds() {
+  const wf = S.wf || {};
+  const ids = new Set();
+  if ((wf.active && !wf.done && !wf.halted) || S.busy.cl || S.busy.cx) return ids;
+  for (const a of ['cl', 'cx']) {
+    let last = null;
+    for (const m of S.msgs.values()) if (m.kind === 'agent' && m.agent === a) last = m;
+    if (last && last.role === '' && last.status === 'done' && !last.err && String(last.text || '').trim()) ids.add(last.id);
+  }
+  return ids;
+}
+function refreshReviewButtons() {
+  const ids = reviewableIds();
+  for (const [id, el] of els) {
+    const m = S.msgs.get(id);
+    if (!m || m.kind !== 'agent') continue;
+    let b = el.querySelector('.rvbtn');
+    if (ids.has(id) && !b) {
+      const r = m.agent === 'cl' ? 'cx' : 'cl';
+      b = frag(`<button class="rvbtn" type="button">${avatar(r)}${esc(T().reviewBtn(r))}</button>`);
+      b.addEventListener('click', async () => {
+        b.disabled = true;
+        const res = await api('/api/review', { id });
+        if (!res.ok) { b.disabled = false; b.title = res.error; }
+      });
+      el.querySelector('.ag').append(b);
+    } else if (!ids.has(id) && b) b.remove();
+  }
+}
+
+function renderSteps(wf) {
+  S.wf = wf;
+  refreshReviewButtons();
+  const nav = $('steps');
+  if (!wf || !wf.active) { nav.innerHTML = ''; return; }
+  const STEPS = T().steps;
+  const i = wf.done ? STEPS.length : wf.step;
+  nav.innerHTML = STEPS.map((s, k) => `<span class="st${k < i ? ' done' : k === i ? ' on' : ''}"${k === i ? ' aria-current="step"' : ''}>${s}</span>`).join('');
+  const on = nav.querySelector('.on');
+  if (on && nav.scrollWidth > nav.clientWidth) on.scrollIntoView({ block: 'nearest', inline: 'center' });
+}
+
+function renderProject() {
+  const b = $('path');
+  if (b) { b.textContent = S.projectLabel || '…'; b.title = T().pathTitle(S.project || ''); }
+}
+
+function editProject() {
+  const wrap = document.querySelector('.proj');
+  const b = $('path');
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.value = S.projectLabel;
+  inp.setAttribute('aria-label', T().projectFolder);
+  inp.spellcheck = false;
+  const errEl = document.createElement('span');
+  errEl.className = 'perr';
+  errEl.setAttribute('role', 'status');
+  b.replaceWith(inp);
+  inp.after(errEl);
+  inp.focus();
+  inp.select();
+  let busy = false;
+  const close = () => { if (!inp.isConnected) return; errEl.remove(); inp.replaceWith(b); renderProject(); };
+  inp.addEventListener('keydown', async (e) => {
+    if (e.key === 'Escape') { close(); b.focus(); }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (busy) return;
+      busy = true;
+      const r = await api('/api/project', { path: inp.value });
+      busy = false;
+      if (r.ok) { S.project = r.project; S.projectLabel = r.projectLabel; close(); b.focus(); }
+      else { inp.setAttribute('aria-invalid', 'true'); errEl.textContent = r.error; }
+    }
+  });
+  inp.addEventListener('input', () => { inp.removeAttribute('aria-invalid'); errEl.textContent = ''; });
+  inp.addEventListener('blur', () => setTimeout(() => { if (!busy) close(); }, 120));
+}
+// Klik na cestu otvorí okno macOS na výber priečinka. Ak nejde otvoriť, cesta sa dá napísať.
+let picking = false;
+$('path').addEventListener('click', async () => {
+  if (picking) return;
+  picking = true;
+  const b = $('path');
+  b.setAttribute('aria-busy', 'true');
+  const r = await api('/api/pick');
+  picking = false;
+  b.removeAttribute('aria-busy');
+  if (r.ok && r.project) { S.project = r.project; S.projectLabel = r.projectLabel; renderProject(); }
+  else if (!r.ok) editProject();
+});
+$('path').addEventListener('contextmenu', (e) => { e.preventDefault(); editProject(); });
+
+async function loadHealth() {
+  try {
+    const r = await fetch('/api/health');
+    S.health = await r.json();
+    renderHealth();
+  } catch { /* server neodpovedá */ }
+}
+function renderHealth() {
+  const h = S.health;
+  if (!h) return;
+  const pill = (name, x) => x && x.ok ? `<span class="hp">${name}${x.version ? ' ' + esc(x.version) : ''}</span>` : `<span class="hp bad">${name} ${esc(T().notFound)}</span>`;
+  $('health').innerHTML = pill('claude', h.claude) + pill('codex', h.codex);
+}
+
+// ---------- ikony a výber ----------
+function renderIcons() {
+  for (const a of ['cl', 'cx']) {
+    const b = $('ic-' + a);
+    const sel = S.sel.includes(a);
+    b.classList.toggle('sel', sel);
+    b.classList.toggle('busy', !!S.busy[a]);
+    b.setAttribute('aria-pressed', String(sel));
+    b.disabled = !!S.busy[a];
+    b.setAttribute('aria-label', N[a] + (S.busy[a] ? ' – ' + T().working : ''));
+    const want = S.icons[a] ? `<img src="${S.icons[a]}" alt="">` : L[a];
+    if (b.dataset.icon !== String(S.icons[a])) { b.innerHTML = want; b.dataset.icon = String(S.icons[a]); }
+  }
+}
+for (const a of ['cl', 'cx']) {
+  $('ic-' + a).addEventListener('click', () => {
+    if (S.busy[a]) return;
+    if (S.sel.includes(a)) { if (S.sel.length === 1) return; S.sel = S.sel.filter((x) => x !== a); }
+    else S.sel = ['cl', 'cx'].filter((x) => x === a || S.sel.includes(x));
+    localStorage.setItem('duo.sel', JSON.stringify(S.sel));
+    renderIcons();
+  });
+}
+
+// ---------- vlákno ----------
+const nearBottom = () => thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+function toBottom(instant) {
+  if (instant) { thread.style.scrollBehavior = 'auto'; thread.scrollTop = thread.scrollHeight; thread.style.scrollBehavior = ''; }
+  else thread.scrollTop = thread.scrollHeight;
+}
+
+function renderIntro() {
+  if (S.msgs.size) { const it = $('intro'); if (it) it.remove(); return; }
+  if ($('intro')) { $('intro').querySelector('p').textContent = T().intro; return; }
+  col.innerHTML = '<div class="intro" id="intro"><h1 class="brand"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><defs><mask id="mk-intro"><rect width="48" height="48" fill="#fff"/><rect x="15.5" y="15.5" width="29" height="29" rx="9.5" fill="#000"/></mask></defs><rect x="5" y="5" width="26" height="26" rx="8" fill="var(--cl)" mask="url(#mk-intro)"/><rect x="17" y="17" width="26" height="26" rx="8" fill="var(--cx)"/></svg>duo</h1><p></p></div>';
+  $('intro').querySelector('p').textContent = T().intro;
+}
+
+function renderAll(messages) {
+  S.msgs.clear();
+  els.clear();
+  col.innerHTML = '';
+  for (const m of messages) { S.msgs.set(m.id, m); const el = build(m); els.set(m.id, el); col.append(el); }
+  renderIntro();
+  refreshReviewButtons();
+  toBottom(true);
+}
+
+function upsert(m) {
+  const stick = nearBottom();
+  S.msgs.set(m.id, m);
+  renderIntro();
+  const old = els.get(m.id);
+  if (old) update(old, m);
+  else { const el = build(m); els.set(m.id, el); col.append(el); }
+  refreshReviewButtons();
+  if (stick) toBottom();
+}
+
+function build(m) {
+  let el;
+  if (m.kind === 'user') {
+    const to = (m.to || []).map((a) => N[a]).join(' + ');
+    el = frag(`<div class="msg me"><div class="body"><div class="to">→ ${esc(to)}</div><div class="utxt"></div></div></div>`);
+    el.querySelector('.utxt').textContent = m.text;
+    return el;
+  }
+  if (m.kind === 'sys') { el = frag('<div class="sys"></div>'); el.textContent = sysText(m); return el; }
+  if (m.kind === 'agent') {
+    el = frag(`<div class="msg">${avatar(m.agent)}<div class="ag"><div class="hd"><b>${N[m.agent]}</b><span class="role"></span></div><button class="act" type="button" aria-expanded="false"><span class="sp" aria-hidden="true"></span><span class="lbl"></span></button><div class="log"></div><div class="txt"></div><div class="xtra"></div></div></div>`);
+    const act = el.querySelector('.act'), log = el.querySelector('.log');
+    act.addEventListener('click', () => {
+      if (act.dataset.running === '1' && !log.children.length) return;
+      const o = log.classList.toggle('open');
+      act.setAttribute('aria-expanded', String(o));
+      if (o) openLogs.add(m.id); else openLogs.delete(m.id);
+    });
+    el._blocks = [];
+    update(el, m);
+    return el;
+  }
+  if (m.kind === 'card') { el = frag('<div class="card"></div>'); update(el, m); return el; }
+  return frag('<div></div>');
+}
+
+function update(el, m) {
+  if (m.kind === 'agent') return updateAgent(el, m);
+  if (m.kind === 'card') return updateCard(el, m);
+}
+
+
+function pointsHtml(items) {
+  const chip = (c) => `<span class="chip ${c === 'ok' ? 'ok' : c === 'no' ? 'no' : 'lo'}">${esc(T().chip[c] || c)}</span>`;
+  return `<div class="pts">${items.map((p) => `<div class="pt"><span class="pid">${esc(p.id)}</span><div>${esc(p.titleKey ? T().triTitle[p.titleKey] || '' : p.title)}${p.text ? `<small>${esc(p.text)}</small>` : ''}</div>${chip(p.chip)}</div>`).join('')}</div>`;
+}
+function diffHtml(rows) {
+  const w = Math.min(44, Math.max(...rows.map((r) => r.path.length)) + 4);
+  return `<div class="diff">${rows.map((r) => {
+    const name = esc((r.isNew ? '+ ' : '  ') + r.path.padEnd(w - 2));
+    const nums = `<span class="add">+${r.add}</span>${r.del ? ` <span class="del">-${r.del}</span>` : ''}`;
+    return r.isNew ? `<span class="add">${name}</span>${nums}` : `${name}${nums}`;
+  }).join('\n')}</div>`;
+}
+
+function updateAgent(el, m) {
+  const hd = el.querySelector('.hd'), act = el.querySelector('.act'), lbl = el.querySelector('.lbl'), log = el.querySelector('.log'), txt = el.querySelector('.txt'), xtra = el.querySelector('.xtra');
+  el.querySelector('.role').textContent = m.role ? T().role[m.role] || m.role : '';
+  const runningNow = m.status === 'running';
+
+  let stop = hd.querySelector('.stop');
+  if (runningNow && !stop) {
+    stop = frag(`<button class="stop" type="button">${esc(T().stop)}</button>`);
+    stop.addEventListener('click', async () => { stop.disabled = true; await api('/api/stop'); });
+    hd.append(stop);
+  } else if (!runningNow && stop) stop.remove();
+
+  // aktivita
+  const acts = m.acts || [];
+  while (log.children.length < acts.length) { const d = document.createElement('div'); d.textContent = acts[log.children.length]; log.append(d); }
+  act.dataset.running = runningNow ? '1' : '0';
+  act.classList.toggle('end', !runningNow);
+  if (runningNow) { act.hidden = false; lbl.textContent = T().act[m.label] || m.label || T().act.working; }
+  else if (acts.length) { act.hidden = false; lbl.textContent = T().stepsLabel(acts.length); }
+  else { act.hidden = true; }
+  const open = openLogs.has(m.id) && acts.length > 0;
+  log.classList.toggle('open', open);
+  act.setAttribute('aria-expanded', String(open));
+
+  // text
+  const blocks = md(stripDuo(m.text));
+  const prev = el._blocks || [];
+  for (let k = 0; k < blocks.length; k++) {
+    if (prev[k] === blocks[k]) continue;
+    const node = frag(blocks[k]) || document.createElement('p');
+    if (txt.children[k]) txt.children[k].replaceWith(node); else txt.append(node);
+  }
+  while (txt.children.length > blocks.length) txt.lastElementChild.remove();
+  el._blocks = blocks;
+
+  // doplnky: diff, body, chyba, neplatný výsledok
+  let h = '';
+  if (m.diff && m.diff.length) h += diffHtml(m.diff);
+  if (m.data && m.data.items && m.data.items.length) h += pointsHtml(m.data.items);
+  if (m.err || m.errKey) h += `<div class="err">${esc(errText(m))}</div>`;
+  if (m.invalid) h += `<div class="raw">${esc(T().invalidNote)}</div>`;
+  if (m.status === 'stopped') h += `<div class="raw">${esc(T().stoppedNote)}</div>`;
+  if (xtra._h !== h) { xtra.innerHTML = h; xtra._h = h; }
+}
+
+function replyHtml(name, placeholder, disabled, value) {
+  return `<div class="reply"><input type="text" name="${name}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"${disabled ? ' disabled' : ''} value="${esc(value || '')}"><button class="send" type="button" data-send="${name}" aria-label="${esc(T().send)}"${disabled ? ' disabled' : ''}>${SEND_SVG}</button></div>`;
+}
+
+function updateCard(el, m) {
+  // zachovaj rozpísaný text v poliach
+  const keep = {};
+  let focused = null;
+  el.querySelectorAll('input').forEach((i) => { keep[i.name] = i.value; if (document.activeElement === i) focused = i.name; });
+  let h = '';
+  if (m.ctype === 'decision') {
+    h = `<p>${esc(m.title || T().whoImplements)}</p><div class="btns">${m.options.map((o) => `<button type="button" data-v="${o.v}"${m.picked ? ' disabled' : ''}${m.picked === o.v ? ' class="pick"' : ''}>${o.agent ? avatar(o.agent) : ''}${esc(o.label || T().implements(o.agent))}</button>`).join('')}</div>`;
+  } else if (m.ctype === 'question') {
+    const done = !!m.picked;
+    h = `<p><b>${esc(T().asks(m.agent))}</b> ${esc(m.question)}</p>`;
+    if (m.options.length) h += `<div class="btns">${m.options.map((o) => `<button type="button" data-v="${o.v}"${done ? ' disabled' : ''}${m.picked === o.v ? ' class="pick"' : ''}>${esc(o.label)}</button>`).join('')}</div>`;
+    h += replyHtml('q', T().ownAnswer, done, m.picked === 'own' ? m.answer : '');
+  } else if (m.ctype === 'summary') {
+    const n = m.n;
+    h = `<p><b>${esc(T().summary(n))}</b> ${esc(T().decide)}</p>`;
+    h += `<table class="sum stack"><thead><tr><th>${esc(T().point)}</th><th>Claude</th><th>Codex</th></tr></thead><tbody>${m.rows.map((r) => `<tr><td data-l="${esc(T().point)}"><span class="pidc">${esc(r.id)}</span>${esc(r.title)}</td><td data-l="Claude">${esc(r.cl)}</td><td data-l="Codex">${esc(r.cx)}</td></tr>`).join('')}</tbody></table>`;
+    for (const r of m.rows) {
+      const done = !!r.picked;
+      if (m.rows.length > 1) h += `<div class="lab">${esc(r.id)} ${esc(r.title)}</div>`;
+      h += `<div class="btns" data-row="${esc(r.id)}"><button type="button" data-v="cl"${done ? ' disabled' : ''}${r.picked === 'cl' ? ' class="pick"' : ''}>${avatar('cl')}${esc(T().asAgent('cl'))}</button><button type="button" data-v="cx"${done ? ' disabled' : ''}${r.picked === 'cx' ? ' class="pick"' : ''}>${avatar('cx')}${esc(T().asAgent('cx'))}</button></div>`;
+      h += replyHtml('r-' + r.id, T().ownDecision, done, r.picked === 'own' ? r.answer : '');
+    }
+  }
+  if (el._h === h) return;
+  el._h = h;
+  el.innerHTML = h;
+  el.querySelectorAll('input').forEach((i) => { if (!i.disabled && keep[i.name] != null) i.value = keep[i.name]; });
+  if (focused) { const f = el.querySelector(`input[name="${CSS.escape(focused)}"]`); if (f && !f.disabled) f.focus(); }
+
+  const decide = async (body, lock) => {
+    lock.forEach((b) => { b.disabled = true; });
+    const r = await api('/api/decision', { id: m.id, ...body });
+    if (!r.ok) { lock.forEach((b) => { b.disabled = false; }); el.dataset.err = r.error; }
+  };
+  el.querySelectorAll('.btns button[data-v]').forEach((b) => {
+    b.addEventListener('click', () => {
+      const row = b.closest('.btns').dataset.row;
+      const group = [...b.closest('.btns').querySelectorAll('button')];
+      decide(row ? { row, value: b.dataset.v } : { value: b.dataset.v }, group);
+    });
+  });
+  el.querySelectorAll('.reply').forEach((rp) => {
+    const inp = rp.querySelector('input'), btn = rp.querySelector('button');
+    const go = () => {
+      const text = inp.value.trim();
+      if (!text) { inp.focus(); return; }
+      const row = inp.name.startsWith('r-') ? inp.name.slice(2) : null;
+      decide(row ? { row, value: 'own', text } : { value: 'own', text }, [inp, btn]);
+    };
+    btn.addEventListener('click', go);
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
+  });
+}
+
+// ---------- pole na písanie ----------
+function grow() { ta.style.height = 'auto'; ta.style.height = Math.max(36, Math.min(ta.scrollHeight, 120)) + 'px'; sendBtn.disabled = !ta.value.trim(); }
+ta.addEventListener('input', grow);
+ta.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+});
+sendBtn.addEventListener('click', send);
+async function send() {
+  const text = ta.value.trim();
+  if (!text) return;
+  ta.value = '';
+  grow();
+  const r = await api('/api/message', { text, to: S.sel, project: S.project });
+  if (!r.ok) { ta.value = text; grow(); ta.setAttribute('aria-invalid', 'true'); ta.title = r.error; setTimeout(() => { ta.removeAttribute('aria-invalid'); ta.title = ''; }, 3000); }
+  ta.focus({ preventScroll: true });
+}
+
+// ---------- živé udalosti ----------
+function connect() {
+  const es = new EventSource('/api/events');
+  es.onmessage = (e) => {
+    let ev;
+    try { ev = JSON.parse(e.data); } catch { return; }
+    if (ev.t === 'state') {
+      S.project = ev.project; S.projectLabel = ev.projectLabel; S.busy = ev.busy; S.icons = ev.icons || S.icons;
+      LANG = ev.lang === 'en' ? 'en' : 'sk';
+      applyStatic();
+      renderProject(); renderSteps(ev.wf); renderIcons(); renderAll(ev.messages);
+    } else if (ev.t === 'lang') { if (ev.lang !== LANG) { LANG = ev.lang; relabel(); } }
+    else if (ev.t === 'msg') upsert(ev.m);
+    else if (ev.t === 'wf') renderSteps(ev.wf);
+    else if (ev.t === 'busy') { S.busy = ev.busy; renderIcons(); refreshReviewButtons(); }
+    else if (ev.t === 'project') { S.project = ev.project; S.projectLabel = ev.projectLabel; renderProject(); }
+    else if (ev.t === 'icons') { S.icons = ev.icons; renderIcons(); for (const [id, m] of S.msgs) { const el = els.get(id); if (el && (m.kind === 'agent' || m.kind === 'card')) { const n = build(m); el.replaceWith(n); els.set(id, n); } } }
+  };
+}
+
+// ---------- svetlý / tmavý režim ----------
+const MOON = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+const SUN = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+function renderTheme() {
+  const dark = document.documentElement.dataset.theme === 'dark';
+  const b = $('thm');
+  b.innerHTML = dark ? SUN : MOON;
+  b.setAttribute('aria-label', dark ? T().lightMode : T().darkMode);
+  b.title = dark ? T().toLight : T().toDark;
+}
+$('thm').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem('duo.theme', next); } catch {}
+  renderTheme();
+});
+
+$('new').addEventListener('click', async () => {
+  if (S.msgs.size && !confirm(T().newChatConfirm)) return;
+  await api('/api/new');
+  ta.focus({ preventScroll: true });
+});
+
+// Statické texty rozhrania v zvolenom jazyku.
+function applyStatic() {
+  const t = T();
+  document.documentElement.lang = LANG;
+  $('projLbl').textContent = t.project;
+  $('steps').setAttribute('aria-label', t.stepsAria);
+  $('health').setAttribute('aria-label', t.healthAria);
+  $('lang').setAttribute('aria-label', t.langAria);
+  $('lang').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.l === LANG)));
+  $('new').setAttribute('aria-label', t.newChat);
+  $('new').title = t.newChat;
+  $('taLbl').textContent = t.message;
+  ta.placeholder = t.placeholder;
+  sendBtn.setAttribute('aria-label', t.send);
+  renderTheme();
+}
+// Prepnutie jazyka: prekreslí rozhranie aj staršie správy (texty sa skladajú z kľúčov).
+function relabel() {
+  applyStatic();
+  renderProject();
+  renderHealth();
+  renderIcons();
+  renderSteps(S.wf);
+  const top = thread.scrollTop;
+  renderAll([...S.msgs.values()]);
+  thread.scrollTop = top;
+}
+$('lang').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-l]');
+  if (!b || b.dataset.l === LANG) return;
+  LANG = b.dataset.l;
+  relabel();
+  api('/api/lang', { lang: LANG });
+});
+
+applyStatic();
+renderIcons();
+renderIntro();
+grow();
+loadHealth();
+connect();
+ta.focus({ preventScroll: true });
+}
+</script>
+</body>
+</html>
