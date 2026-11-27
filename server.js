@@ -231,8 +231,13 @@ function parseDuo(text, kind) {
 }
 
 
-function pointItems(points, titles = {}) {
-  return points.map((p) => ({ id: p.id, title: titles[p.id] || p.title || p.id, text: p.position, chip: p.status === 'agree' ? 'ok' : 'no' }));
+// prev: stanovisko druhého agenta, na ktoré agent v diskusii reaguje ({ id: { by, text } }).
+function pointItems(points, titles = {}, prev = {}) {
+  return points.map((p) => {
+    const it = { id: p.id, title: titles[p.id] || p.title || p.id, text: p.position, chip: p.status === 'agree' ? 'ok' : 'no' };
+    if (prev[p.id] && prev[p.id].text) it.prev = prev[p.id];
+    return it;
+  });
 }
 function findingItems(findings) {
   return findings.map((f) => {
@@ -299,7 +304,8 @@ ${points.map((p) => `- ${p.id} „${p.title}“ – stanovisko agenta ${o}: ${p.
 Ku každému bodu odpovedz raz.
 - "status": "agree" znamená, že prijímaš stanovisko agenta ${o}. Bod sa tým uzavrie.
 - "status": "disagree" znamená, že trváš na inom riešení. Do "position" napíš svoje riešenie a krátky dôvod.
-Hľadaj rozumný kompromis. Buď stručný. Iba čítaj, nič nemeň.
+Hľadaj rozumný kompromis. Iba čítaj, nič nemeň.
+Najprv napíš 1 až 3 vety vlastnými slovami: čo navrhuješ a prečo. Potom pridaj blok.
 Do bloku daj iba body ${points.map((p) => p.id).join(', ')}. Píš po slovensky.
 
 ${blockRule('points')}`;
@@ -395,7 +401,8 @@ ${points.map((p) => `- ${p.id} "${p.title}" – position of agent ${o}: ${p.pos 
 Reply to each point once.
 - "status": "agree" means that you accept the position of agent ${o}. This closes the point.
 - "status": "disagree" means that you insist on a different solution. In "position" write your solution and a short reason.
-Look for a reasonable compromise. Be brief. Only read – do not change anything.
+Look for a reasonable compromise. Only read – do not change anything.
+First write 1 to 3 sentences in your own words: what you propose and why. Then add the block.
 Put only the points ${points.map((p) => p.id).join(', ')} in the block. Write in English.
 
 ${blockRuleEn('points')}`;
@@ -692,7 +699,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
   if (opts.expect === 'points') {
     let pts = parsed.points;
     if (opts.filterIds) pts = pts.filter((p) => opts.filterIds.includes(p.id));
-    data = { items: pointItems(pts, opts.titles || {}) };
+    data = { items: pointItems(pts, opts.titles || {}, opts.prev || {}) };
   } else if (opts.expect === 'findings') data = { items: findingItems(parsed.findings) };
   else if (opts.expect === 'triage') data = { items: triageItems(parsed.triage) };
   if (data && !data.items.length) data = null;
@@ -767,7 +774,8 @@ async function discussion(w, tok) {
       const prompt = P().discuss({ me: a, round: r, points: open.map((p) => ({ id: p.id, title: p.title, pos: p.pos[o] })) });
       const ids = open.map((p) => p.id);
       const titles = Object.fromEntries(open.map((p) => [p.id, p.title]));
-      const res = await runAgent(a, 'discussion', prompt, { expect: 'points', auto: true, filterIds: ids, titles });
+      const prev = Object.fromEntries(open.map((p) => [p.id, { by: o, text: p.pos[o] || '' }]));
+      const res = await runAgent(a, 'discussion', prompt, { expect: 'points', auto: true, filterIds: ids, titles, prev });
       if (!alive(tok, w, res)) return;
       for (const rp of res.parsed.points) {
         const p = w.points.find((x) => x.id === rp.id && x.open);

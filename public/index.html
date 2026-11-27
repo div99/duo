@@ -51,6 +51,12 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 .pt:first-child{border-top:0}
 .pid{font:600 12px "Geist Mono",ui-monospace,Menlo,monospace;color:var(--mute);padding-top:2px}
 .pt small{display:block;color:var(--mute);font-size:13px}
+.pt .ptt{margin-bottom:2px}
+.said{display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.5;margin-top:4px}
+.said .mini{width:18px;height:18px;margin-top:1px;flex:none}
+.said .mini img{width:60%;height:60%}
+.said.other{color:var(--mute)}
+.said b{font-weight:600}
 .chip{font-size:12px;font-weight:600;padding:2px 9px;border-radius:99px;white-space:nowrap}
 .chip.ok{background:var(--okb);color:var(--ok)}.chip.no{background:var(--nob);color:var(--no)}
 .chip.lo{background:var(--bub);color:var(--mute)}
@@ -595,9 +601,16 @@ function update(el, m) {
 }
 
 
-function pointsHtml(items) {
+// agent: kto správu napísal. Pri diskusii (p.prev) ukáže, na čo agent reaguje, a jeho odpoveď.
+function pointsHtml(items, agent) {
   const chip = (c) => `<span class="chip ${c === 'ok' ? 'ok' : c === 'no' ? 'no' : 'lo'}">${esc(T().chip[c] || c)}</span>`;
-  return `<div class="pts">${items.map((p) => `<div class="pt"><span class="pid">${esc(p.id)}</span><div>${esc(p.titleKey ? T().triTitle[p.titleKey] || '' : p.title)}${p.text ? `<small>${esc(p.text)}</small>` : ''}</div>${chip(p.chip)}</div>`).join('')}</div>`;
+  const said = (a, text, cls) => `<div class="said ${cls}">${avatar(a, 'mini')}<span><b>${N[a]}:</b> ${esc(text)}</span></div>`;
+  const body = (p) => {
+    const title = esc(p.titleKey ? T().triTitle[p.titleKey] || '' : p.title);
+    if (p.prev && agent) return `<div class="ptt">${title}</div>${said(p.prev.by, p.prev.text, 'other')}${p.text ? said(agent, p.text, 'me') : ''}`;
+    return `${title}${p.text ? `<small>${esc(p.text)}</small>` : ''}`;
+  };
+  return `<div class="pts">${items.map((p) => `<div class="pt"><span class="pid">${esc(p.id)}</span><div>${body(p)}</div>${chip(p.chip)}</div>`).join('')}</div>`;
 }
 function diffHtml(rows) {
   const w = Math.min(44, Math.max(...rows.map((r) => r.path.length)) + 4);
@@ -646,7 +659,7 @@ function updateAgent(el, m) {
   // doplnky: diff, body, chyba, neplatný výsledok
   let h = '';
   if (m.diff && m.diff.length) h += diffHtml(m.diff);
-  if (m.data && m.data.items && m.data.items.length) h += pointsHtml(m.data.items);
+  if (m.data && m.data.items && m.data.items.length) h += pointsHtml(m.data.items, m.agent);
   if (m.err || m.errKey) h += `<div class="err">${esc(errText(m))}</div>`;
   if (m.invalid) h += `<div class="raw">${esc(T().invalidNote)}</div>`;
   if (m.status === 'stopped') h += `<div class="raw">${esc(T().stoppedNote)}</div>`;

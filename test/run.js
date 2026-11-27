@@ -261,6 +261,10 @@ async function setProject() {
     eq(d.map((m) => m.agent), ['cl', 'cx'], 'najprv autor, potom posudzovateľ');
     eq(d[0].data.items.map((i) => i.id + ':' + i.chip), ['P1:ok', 'P2:no'], 'kolo 1 Claude');
     eq(d[1].data.items.map((i) => i.id + ':' + i.chip), ['P2:ok'], 'Codex dostane len otvorený bod');
+    eq(d[0].data.items[1].prev, { by: 'cx', text: 'Oddeľovač ; a BOM.' }, 'Claude reaguje na stanovisko Codexu');
+    eq(d[1].data.items[0].prev, { by: 'cl', text: 'Radšej čiarka.' }, 'Codex reaguje na stanovisko Clauda');
+    assert(d[0].text.startsWith('Streamovanie beriem'), 'vysvetlenie vlastnými slovami nad tabuľkou');
+    assert(calls().filter((c) => c.role === 'discuss').pop().prompt.includes('Najprv napíš 1 až 3 vety'), 'výzva žiada vysvetlenie');
     assert(calls().filter((c) => c.role === 'discuss').pop().prompt.includes('- P2 „Formát CSV“'), 'výzva len so sporným bodom');
   });
 
