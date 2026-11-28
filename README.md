@@ -20,7 +20,7 @@ You need:
 - [Codex CLI](https://github.com/openai/codex) logged in with `codex login`
 
 ```bash
-git clone https://github.com/divio1618/duo.git
+git clone https://github.com/div99/duo.git
 cd duo
 ./start.command
 ```
@@ -42,13 +42,13 @@ DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-clic
 
 1. **Choose a project** – click the path at the top.
 2. **Write what you want** – to one agent or both. It is an ordinary chat.
-3. **Ask for a review** – the button under an answer sends it to the other agent.
+3. **Implement, or ask for a review** – there are two buttons under an answer. **Implement** writes the code right away, and you can ask for a code check afterwards. **Ask to review** sends it to the other agent and continues like this:
 4. **Decide** – the agents discuss disputed points for at most 3 rounds. If they do not agree, you choose or write your own solution.
 5. **Choose who writes the code** – the other one checks the changes. Problems get fixed, and if something is unclear, the agent asks you. If no file was changed, you can reply and the implementation runs again.
 
 ## Good to know
 
-- **Only the implementing agent changes files,** and only while implementing and fixing. Otherwise the agents just read.
+- **DUO gives edit permission only to the implementing agent,** and only while implementing and fixing. Permissions of your own in the Claude Code or project settings apply on top.
 - **Keep your project in git,** so you can check and revert the changes.
 - **Stop** works at any time. A message during an automatic step stops it too.
 - **History:** **+** starts a new chat and keeps the old one. Find it under the clock button at the top left, where you can also delete it.
@@ -62,6 +62,8 @@ DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-clic
 - **Billing:** your subscription is used. `ANTHROPIC_API_KEY` is not passed to `claude`.
 
 ## For developers
+
+`npm run test:ui` and `npm run shots` need Node.js 22 or newer and Google Chrome.
 
 | Command | What it does |
 |---|---|

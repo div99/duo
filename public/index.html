@@ -103,8 +103,6 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 .ic:active{transform:scale(.94)}
 .ic.busy::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid currentColor;animation:pulse 1.4s ease-out infinite}
 .ic.cl.busy{color:var(--cl)}.ic.cx.busy{color:var(--cx)}
-.ic:disabled{cursor:default}
-.ic:disabled:active{transform:none}
 textarea{flex:1;border:0;resize:none;background:transparent;color:var(--ink);font:16px/24px inherit;font-family:inherit;padding:6px 0;min-height:36px;max-height:120px;outline:none;display:block}
 textarea:focus-visible{outline:none}
 .box:focus-within{border-color:var(--mute)}
@@ -124,10 +122,13 @@ textarea:focus-visible{outline:none}
 /* Komponenty z komponenty.html */
 .stop{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:2px 10px;font-size:12px;min-height:28px;margin-left:auto;transition:border-color .15s}
 .stop:hover{border-color:var(--ink)}
-.rvbtn{margin-top:10px;display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--bg);border-radius:99px;padding:4px 14px 4px 4px;font-size:13px;min-height:32px;animation:in .22s;transition:border-color .15s}
-.rvbtn:hover{border-color:var(--ink)}
-.rvbtn:disabled{opacity:.5;cursor:default}
-.rvbtn .av{width:24px;height:24px;font-size:11px}
+.next{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.offer{padding-left:40px;margin-top:-8px}
+.offer:empty{display:none}
+.rvbtn,.imbtn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--bg);border-radius:99px;padding:4px 14px 4px 4px;font-size:13px;min-height:32px;animation:in .22s;transition:border-color .15s}
+.rvbtn:hover,.imbtn:hover{border-color:var(--ink)}
+.rvbtn:disabled,.imbtn:disabled{opacity:.5;cursor:default}
+.rvbtn .av,.imbtn .av{width:24px;height:24px;font-size:11px}
 .err{color:var(--no);background:var(--nob);border-radius:10px;padding:10px 12px;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
 .reply{display:flex;gap:8px;margin-top:10px;align-items:center}
 .reply input{flex:1;font:16px inherit;font-family:inherit;border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:var(--bg);color:var(--ink)}
@@ -322,7 +323,8 @@ const I18N = {
     intro: 'Vyber agenta ikonou dole a napíš, čo chceš urobiť.', notFound: 'nenájdené', working: 'pracuje',
     stepsLabel: (n) => `${n} ${plSk(n, 'krok', 'kroky', 'krokov')} · zobraziť`,
     stop: 'Zastaviť', stoppedNote: 'Zastavené.', invalidNote: 'Odpoveď nemala platný výsledok. Automatický postup sa zastavil – pokračuj správou.',
-    reviewBtn: (r) => (r === 'cx' ? 'Dať posúdiť Codexu' : 'Dať posúdiť Claudovi'),
+    reviewBtn: (r) => (r === 'cx' ? 'Dať posúdiť Codexu' : 'Dať posúdiť Claudovi'), implementBtn: 'Implementovať',
+    checkBtn: (r) => (r === 'cx' ? 'Skontrolovať Codexom' : 'Skontrolovať Claudom'),
     copy: 'Kopírovať', copied: 'Skopírované', removeImage: 'Odstrániť obrázok', image: 'Obrázok',
     tok: (i, o) => `vstup ${i} · výstup ${o}`, tokTitle: (i, c, o) => `Spotrebované tokeny: vstup ${i} (z toho z cache ${c}), výstup ${o}`,
     unchanged: (a) => `${N[a]} nezmenil žiadny súbor.`, unchangedHint: 'Odpovedz mu a programovanie sa spustí znova.', replyHint: 'Napíš odpoveď…', reviewAnyway: 'Skontrolovať aj tak', endNoChange: 'Ukončiť bez zmien',
@@ -371,7 +373,8 @@ const I18N = {
     intro: 'Pick an agent with the icon below and write what you want to do.', notFound: 'not found', working: 'working',
     stepsLabel: (n) => `${n} ${plEn(n, 'step', 'steps')} · show`,
     stop: 'Stop', stoppedNote: 'Stopped.', invalidNote: 'The answer had no valid result. The automatic workflow stopped – continue with a message.',
-    reviewBtn: (r) => `Ask ${N[r]} to review`,
+    reviewBtn: (r) => `Ask ${N[r]} to review`, implementBtn: 'Implement',
+    checkBtn: (r) => `Ask ${N[r]} to check the code`,
     copy: 'Copy', copied: 'Copied', removeImage: 'Remove image', image: 'Image',
     tok: (i, o) => `in ${i} · out ${o}`, tokTitle: (i, c, o) => `Tokens used: input ${i} (${c} from cache), output ${o}`,
     unchanged: (a) => `${N[a]} did not change any file.`, unchangedHint: 'Reply and the implementation will run again.', replyHint: 'Write your reply…', reviewAnyway: 'Review anyway', endNoChange: 'End without changes',
@@ -500,7 +503,8 @@ function md(src) {
       let h = '';
       const stack = [];
       for (const it of items) {
-        while (stack.length && it.ind < stack[stack.length - 1].ind) h += '</li></' + stack.pop().tag + '>';
+        while (stack.length > 1 && it.ind < stack[stack.length - 1].ind) h += '</li></' + stack.pop().tag + '>';
+        if (stack.length === 1 && it.ind < stack[0].ind) stack[0].ind = it.ind;
         const top = stack[stack.length - 1];
         if (!top || it.ind > top.ind) {
           const tag = it.ord ? 'ol' : 'ul';
@@ -524,7 +528,7 @@ function md(src) {
 const stripDuo = (t) => String(t || '').replace(/```duo[^\n]*\n[\s\S]*?```/g, '').replace(/```duo[\s\S]*$/, '').trim();
 
 // ---------- horný panel ----------
-// Tlačidlo „Dať posúdiť …“ pod poslednou odpoveďou každého agenta (mimo bežiaceho postupu).
+// Tlačidlá „Implementovať“ a „Dať posúdiť …“ pod poslednou odpoveďou každého agenta (mimo bežiaceho postupu).
 function reviewableIds() {
   const wf = S.wf || {};
   const ids = new Set();
@@ -541,17 +545,18 @@ function refreshReviewButtons() {
   for (const [id, el] of els) {
     const m = S.msgs.get(id);
     if (!m || m.kind !== 'agent') continue;
-    let b = el.querySelector('.rvbtn');
-    if (ids.has(id) && !b) {
+    let row = el.querySelector('.next');
+    if (ids.has(id) && !row) {
       const r = m.agent === 'cl' ? 'cx' : 'cl';
-      b = frag(`<button class="rvbtn" type="button">${avatar(r)}${esc(T().reviewBtn(r))}</button>`);
-      b.addEventListener('click', async () => {
-        b.disabled = true;
-        const res = await api('/api/review', { id });
-        if (!res.ok) { b.disabled = false; b.title = res.error; }
-      });
-      el.querySelector('.ag').append(b);
-    } else if (!ids.has(id) && b) b.remove();
+      row = frag(`<div class="next"><button class="imbtn" type="button">${avatar(m.agent)}${esc(T().implementBtn)}</button><button class="rvbtn" type="button">${avatar(r)}${esc(T().reviewBtn(r))}</button></div>`);
+      const buttons = [...row.children];
+      buttons.forEach((b) => b.addEventListener('click', async () => {
+        buttons.forEach((x) => { x.disabled = true; });
+        const res = await api(b.classList.contains('imbtn') ? '/api/implement' : '/api/review', { id });
+        if (!res.ok) { buttons.forEach((x) => { x.disabled = false; }); b.title = res.error; }
+      }));
+      el.querySelector('.ag').append(row);
+    } else if (!ids.has(id) && row) row.remove();
   }
 }
 
@@ -562,7 +567,8 @@ function renderSteps(wf) {
   if (!wf || !wf.active) { nav.innerHTML = ''; return; }
   const STEPS = T().steps;
   const i = wf.done ? STEPS.length : wf.step;
-  nav.innerHTML = STEPS.map((s, k) => `<span class="st${k < i ? ' done' : k === i ? ' on' : ''}"${k === i ? ' aria-current="step"' : ''}>${s}</span>`).join('');
+  const skip = wf.skip || [];
+  nav.innerHTML = STEPS.map((s, k) => (skip.includes(k) ? '' : `<span class="st${k < i ? ' done' : k === i ? ' on' : ''}"${k === i ? ' aria-current="step"' : ''}>${s}</span>`)).join('');
   const on = nav.querySelector('.on');
   if (on && nav.scrollWidth > nav.clientWidth) on.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
@@ -647,7 +653,6 @@ function renderIcons() {
     b.classList.toggle('sel', sel);
     b.classList.toggle('busy', !!S.busy[a]);
     b.setAttribute('aria-pressed', String(sel));
-    b.disabled = !!S.busy[a];
     b.setAttribute('aria-label', N[a] + (S.busy[a] ? ' – ' + T().working : ''));
     const want = S.icons[a] ? `<img src="${S.icons[a]}" alt="">` : L[a];
     if (b.dataset.icon !== String(S.icons[a])) { b.innerHTML = want; b.dataset.icon = String(S.icons[a]); }
@@ -655,7 +660,6 @@ function renderIcons() {
 }
 for (const a of ['cl', 'cx']) {
   $('ic-' + a).addEventListener('click', () => {
-    if (S.busy[a]) return;
     if (S.sel.includes(a)) { if (S.sel.length === 1) return; S.sel = S.sel.filter((x) => x !== a); }
     else S.sel = ['cl', 'cx'].filter((x) => x === a || S.sel.includes(x));
     localStorage.setItem('duo.sel', JSON.stringify(S.sel));
@@ -735,7 +739,7 @@ function build(m) {
     update(el, m);
     return el;
   }
-  if (m.kind === 'card') { el = frag('<div class="card"></div>'); update(el, m); return el; }
+  if (m.kind === 'card') { el = frag(`<div class="${m.ctype === 'offer' ? 'offer' : 'card'}"></div>`); update(el, m); return el; }
   return frag('<div></div>');
 }
 
@@ -866,6 +870,8 @@ function updateCard(el, m) {
     h = `<p><b>${esc(T().asks(m.agent))}</b> ${esc(m.question)}${m.fids && m.fids.length > 1 ? ` <span class="fids">${esc(m.fids.join(', '))}</span>` : ''}</p>`;
     if (m.options.length) h += `<div class="btns">${m.options.map((o) => `<button type="button" data-v="${o.v}"${done ? ' disabled' : ''}${m.picked === o.v ? ' class="pick"' : ''}>${esc(o.label)}</button>`).join('')}</div>`;
     h += replyHtml('q', T().ownAnswer, done, m.picked === 'own' ? m.answer : '');
+  } else if (m.ctype === 'offer') {
+    h = m.picked ? '' : `<button type="button" class="rvbtn" data-v="check">${avatar(m.agent)}${esc(T().checkBtn(m.agent))}</button>`;
   } else if (m.ctype === 'unchanged') {
     const done = !!m.picked;
     h = `<p><b>${esc(T().unchanged(m.agent))}</b> ${esc(T().unchangedHint)}</p>`;
@@ -900,6 +906,7 @@ function updateCard(el, m) {
       decide(row ? { row, value: b.dataset.v } : { value: b.dataset.v }, group);
     });
   });
+  el.querySelectorAll(':scope > .rvbtn[data-v]').forEach((b) => b.addEventListener('click', () => decide({ value: b.dataset.v }, [b])));
   el.querySelectorAll('.reply').forEach((rp) => {
     const inp = rp.querySelector('input'), btn = rp.querySelector('button');
     const go = () => {

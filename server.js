@@ -40,9 +40,9 @@ const ICON_SOURCES = {
 };
 
 // Nástroje pre Claude. Iba implementujúci dostane právo upravovať súbory.
-const CL_READ_TOOLS = ['Read', 'Grep', 'Glob', 'LS', 'Bash(git diff:*)', 'Bash(git status:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(ls:*)'];
+const CL_READ_TOOLS = ['Read', 'Grep', 'Glob', 'LS', 'Bash(git diff:*)', 'Bash(git status:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git ls-files:*)', 'Bash(ls:*)'];
 const CL_WRITE_TOOLS = [...CL_READ_TOOLS, 'Edit', 'MultiEdit', 'Write', 'Bash(npm test:*)', 'Bash(npm run:*)', 'Bash(node --test:*)', 'Bash(mkdir:*)'];
-const CL_DENY_WHEN_READONLY = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit'];
+const CL_DENY_WHEN_READONLY = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash(git *--output*)'];
 
 // ---------------------------------------------------------------------------
 // Prostredie podprocesov
@@ -193,7 +193,9 @@ function wfView() {
   const w = state.wf;
   // Fázy sa zobrazia až pri posúdení. Samotná prvá správa je obyčajný rozhovor.
   if (!w || w.step === 'proposal') return { active: false, step: -1 };
-  return { active: true, step: STEP_INDEX[w.step] ?? -1, done: w.step === 'done', halted: !!w.halted };
+  // Pri priamej implementácii sa neposudzuje; kontrola kódu je iba na vyžiadanie.
+  const skip = w.direct ? [1, 2, ...(w.checked ? [] : [4, 5])] : [];
+  return { active: true, step: STEP_INDEX[w.step] ?? -1, done: w.step === 'done', halted: !!w.halted, skip };
 }
 function emitWf() { emit({ t: 'wf', wf: wfView() }); save(); }
 function emitChats() { emit({ t: 'chats', chat: state.id, chats: chatList() }); }
@@ -409,6 +411,7 @@ Nepíš svoju rolu ani nadpis typu „Návrh“. Píš po slovensky.`,
 ${quote(w.proposal)}
 ${earlierBlock(w, false)}${taskBlock(w, false)}${dual ? `\nK tej istej úlohe si predtým napísal aj vlastný návrh (máš ho v tejto konverzácii). Ak je tvoje riešenie v niečom lepšie, uveď to ako bod so statusom "disagree".\n` : ''}
 Posúď, či návrh spĺňa zadanie, a over ho v kóde projektu. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
+Je to iba návrh a programovať sa bude až v ďalšom kroku. To, že ešte nie je naprogramovaný, nie je chyba a neuvádzaj to ako bod.
 Rozdeľ posudok na body P1, P2, … Každý bod má krátky názov ("title").
 Pre každý bod daj "status": "agree", ak s danou časťou návrhu súhlasíš, alebo "disagree", ak ju spochybňuješ.
 Do "position" napíš krátke vysvetlenie. Pri nesúhlase napíš aj svoje riešenie.
@@ -503,6 +506,7 @@ Do not state your role and do not use a heading like "Proposal". Write in Englis
 ${quote(w.proposal)}
 ${earlierBlock(w, true)}${taskBlock(w, true)}${dual ? `\nYou also wrote your own proposal for the same task earlier (it is in this conversation). If your solution is better in some way, give it as a point with the status "disagree".\n` : ''}
 Review whether the proposal fulfils the request and verify it against the project code. Only read – do not change anything. Be brief and specific.
+This is only a proposal; the code is written in a later step. That it is not implemented yet is not a problem and must not be a point.
 Split the review into points P1, P2, … Each point has a short name ("title").
 For each point set "status": "agree" if you agree with that part of the proposal, or "disagree" if you dispute it.
 In "position" write a short explanation. When you disagree, also give your solution.
@@ -649,7 +653,8 @@ function buildArgs(agent, prompt, write, sid, images = []) {
     const a = ['-p', '--output-format', 'stream-json', '--verbose'];
     if (images.length) a.push('--add-dir=' + UPLOAD_DIR);
     if (sid) a.push('--resume', sid);
-    if (write) a.push('--permission-mode', 'acceptEdits');
+    // Režim sa nastavuje vždy, aby neplatil predvolený režim z nastavení používateľa.
+    a.push('--permission-mode', write ? 'acceptEdits' : 'dontAsk');
     a.push('--allowedTools=' + (write ? CL_WRITE_TOOLS : CL_READ_TOOLS).join(','));
     if (!write) a.push('--disallowedTools=' + CL_DENY_WHEN_READONLY.join(','));
     a.push(prompt);
@@ -889,7 +894,7 @@ let epoch = 0; // zvýši sa pri každom prepnutí chatu
 // Skontroluje, či automatický postup môže pokračovať.
 function alive(tok, w, res) {
   const ok = tok === autoToken && state.wf === w && (!res || res.status === 'ok');
-  if (!ok && state.wf === w) { w.halted = true; save(); }
+  if (!ok && state.wf === w) { w.halted = true; emitWf(); }
   return ok;
 }
 
@@ -916,7 +921,8 @@ function clipTask(texts, max) {
 function reviewContext(m, A, R) {
   const end = state.messages.indexOf(m);
   let from = end;
-  while (from > 0 && !(state.messages[from - 1].kind === 'sys' && state.messages[from - 1].key === 'done')) from--;
+  const closes = (x) => x.kind === 'sys' && (x.key === 'done' || x.key === 'endedNoChange');
+  while (from > 0 && !closes(state.messages[from - 1])) from--;
   const part = state.messages.slice(from, end);
   const asks = part.filter((x) => x.kind === 'user' && x.to.includes(A));
   const earlier = part.filter((x) => x.kind === 'agent' && x.agent === A && (x.role === '' || x.role === 'author') && x.status === 'done' && str(x.text)).map((x) => x.text);
@@ -933,8 +939,14 @@ function unseenImages(w, a) {
   return list;
 }
 
-// Posúdenie spustené tlačidlom pod odpoveďou agenta. Posudzuje druhý agent.
-async function reviewMessage(id) {
+// Ponuka kontroly kódu patrí k postupu; nový postup ju zruší.
+function retireOffer() {
+  const card = state.wf && state.wf.offer && findMsg(state.wf.offer);
+  if (card && !card.picked) { card.picked = 'stale'; upd(card); }
+}
+
+// Tlačidlá pod odpoveďou agenta: posúdenie druhým agentom, alebo priama implementácia autorom.
+async function startFrom(id, direct) {
   const m = findMsg(String(id || ''));
   if (!m || m.kind !== 'agent' || m.role !== '' || m.status !== 'done' || !str(m.text)) return 'cannotReview';
   const ep = epoch;
@@ -952,9 +964,16 @@ async function reviewMessage(id) {
   let e = i + 1;
   while (e < state.messages.length && state.messages[e].kind !== 'user') e++;
   const dual = state.messages.slice(u + 1, e).some((x) => x.kind === 'agent' && x.agent === R && x.role === '' && x.status === 'done' && str(x.text));
-  state.wf = { id: newId(), step: 'proposal', author: A, reviewer: R, proposal: m.text, ...reviewContext(m, A, R), authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
-  sys('reviewStart', { r: R, a: A });
-  track(startReview(tok, dual));
+  retireOffer();
+  state.wf = { id: newId(), direct, step: 'proposal', author: A, reviewer: R, proposal: m.text, ...reviewContext(m, A, R), authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
+  if (direct) {
+    m.role = 'author';
+    upd(m);
+    track(implement(state.wf, A, tok));
+  } else {
+    sys('reviewStart', { r: R, a: A });
+    track(startReview(tok, dual));
+  }
   return null;
 }
 
@@ -964,7 +983,7 @@ async function startReview(tok, dual) {
   const am = findMsg(w.authorMsg);
   if (am && am.role !== 'author') { am.role = 'author'; upd(am); }
   setStep(w, 'review');
-  const res = await runAgent(R, 'reviewer', P().review({ w, dual }), { expect: 'points', images: unseenImages(w, R) });
+  const res = await runAgent(R, 'reviewer', P().review({ w, dual }), { expect: 'points', auto: true, images: unseenImages(w, R) });
   if (!alive(tok, w, res)) return;
   const pts = res.parsed.points;
   w.points = pts.map((p) => ({ id: p.id, title: p.title || p.id, open: p.status === 'disagree', pos: { [R]: p.position, [w.author]: '' }, final: p.status === 'agree' ? p.position : null }));
@@ -1037,27 +1056,37 @@ function askImplementer(w) {
 async function gitOut(args) {
   return new Promise((r) => execFile('git', args, { cwd: state.project, env: childEnv(), maxBuffer: 8e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
 }
+const MAX_SNAPSHOT_FILES = 20000;
 async function gitSnapshot() {
   if ((await gitOut(['rev-parse', '--is-inside-work-tree'])) === null) return null;
-  const numstat = ['diff', '--relative', '--no-renames', '--numstat'];
-  const tracked = (await gitOut([...numstat, 'HEAD'])) ?? (await gitOut(numstat)) ?? '';
-  const untracked = (await gitOut(['ls-files', '--others', '--exclude-standard', '-z'])) || '';
+  // -z: cesty s diakritikou sa nevracajú zakódované.
+  const numstat = ['diff', '--relative', '--no-renames', '--numstat', '-z'];
+  const tracked = (await gitOut([...numstat, 'HEAD'])) ?? (await gitOut(numstat));
+  const untracked = await gitOut(['ls-files', '--others', '--exclude-standard', '-z']);
+  // Neúplná snímka by tvrdila, že sa nič nezmenilo.
+  if (tracked === null || untracked === null) return null;
+  const fresh = untracked.split('\0').filter(Boolean);
+  if (fresh.length > MAX_SNAPSHOT_FILES) return null;
   const map = {};
-  for (const line of tracked.split('\n')) {
-    const m = line.match(/^(\d+|-)\t(\d+|-)\t(.+)$/);
+  for (const line of tracked.split('\0')) {
+    const m = line.match(/^(\d+|-)\t(\d+|-)\t([\s\S]+)$/);
     if (m) map[m[3]] = { add: Number(m[1]) || 0, del: Number(m[2]) || 0, isNew: false };
   }
-  for (const f of untracked.split('\0').filter(Boolean).slice(0, 300)) {
+  for (const [i, f] of fresh.entries()) {
     let n = 0;
     try {
       const p = path.join(state.project, f);
-      if (fs.statSync(p).size < 2e6) { const c = fs.readFileSync(p, 'utf8'); n = c ? c.split('\n').length - (c.endsWith('\n') ? 1 : 0) : 0; }
+      // Riadky sa počítajú iba pri prvých súboroch, odtlačok dostanú všetky.
+      if (i < 300 && fs.statSync(p).size < 2e6) { const c = fs.readFileSync(p, 'utf8'); n = c ? c.split('\n').length - (c.endsWith('\n') ? 1 : 0) : 0; }
     } catch { /* nečitateľný súbor */ }
     map[f] = { add: n, del: 0, isNew: true };
   }
   // Odtlačok obsahu: zmena sa zistí aj pri súbore, ktorý bol upravený už predtým.
   for (const [f, s] of Object.entries(map)) {
-    try { s.hash = crypto.createHash('sha1').update(fs.readFileSync(path.join(state.project, f))).digest('hex'); } catch { s.hash = ''; }
+    try {
+      const p = path.join(state.project, f), st = fs.statSync(p);
+      s.hash = st.size > 5e6 ? `${st.size}:${st.mtimeMs}` : crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex');
+    } catch { s.hash = ''; }
   }
   return map;
 }
@@ -1091,13 +1120,22 @@ async function implement(w, I, tok) {
   if (!alive(tok, w)) return;
   const res = await runAgent(I, 'implementing', P().implement({ w }), { write: true, auto: true, images: unseenImages(w, I) });
   const after = await gitSnapshot();
-  const diff = changeSummary(before, after);
-  w.changed = after ? changedFiles(before, after) : null;
+  const diff = before && changeSummary(before, after);
+  w.changed = before && after ? changedFiles(before, after) : null;
   if (diff) { res.msg.diff = diff; upd(res.msg); }
   if (!alive(tok, w, res)) return;
   // V gite je jasné, že sa nič nezmenilo: kontrola by nemala čo kontrolovať.
   if (w.changed && !w.changed.length) return askUnchanged(w);
+  if (w.direct && !w.checked) return offerCheck(w);
   await codeReview(w, tok);
+}
+
+// Po priamej implementácii je hotovo; kontrolu kódu si používateľ vyžiada tlačidlom.
+function offerCheck(w) {
+  finishWf(w);
+  const card = push({ kind: 'card', ctype: 'offer', agent: other(w.implementer), picked: null });
+  w.offer = card.id;
+  save();
 }
 
 function askUnchanged(w) {
@@ -1109,6 +1147,7 @@ function askUnchanged(w) {
 
 async function codeReview(w, tok) {
   const R = other(w.implementer);
+  w.checked = true;
   setStep(w, 'codereview');
   sys('toReviewer', { a: R });
   const res = await runAgent(R, 'codeReviewer', P().codereview({ w }), { expect: 'findings', auto: true, images: unseenImages(w, R) });
@@ -1236,6 +1275,15 @@ function onDecision(body) {
     return null;
   }
 
+  if (card.ctype === 'offer') {
+    if (card.picked || w.offer !== card.id || body.value !== 'check') return 'decisionInvalid';
+    card.picked = 'check';
+    upd(card);
+    w.offer = null;
+    track(codeReview(w, stopAuto()));
+    return null;
+  }
+
   if (card.ctype === 'unchanged') {
     if (card.picked || w.waiting !== 'unchanged' || w.cardId !== card.id) return 'decisionInvalid';
     const answer = body.value === 'own' ? str(body.text).slice(0, 4000) : '';
@@ -1276,7 +1324,7 @@ async function onStop() {
   stopAuto();
   const any = AGENTS.some((a) => running[a]);
   await Promise.all(AGENTS.map(killAgent));
-  if (state.wf && !state.wf.waiting && state.wf.step !== 'done') state.wf.halted = true;
+  if (state.wf && !state.wf.waiting && state.wf.step !== 'done') { state.wf.halted = true; emitWf(); }
   if (any) sys('stopped');
   save();
 }
@@ -1578,7 +1626,8 @@ async function handler(req, res) {
   if (origin && !ALLOWED_ORIGINS.has(origin)) return send(res, 403, { error: 'forbidden' });
   if (!ALLOWED_HOSTS.has(String(req.headers.host || ''))) return send(res, 403, { error: 'forbidden' });
 
-  const url = new URL(req.url, `http://${HOST}:${PORT}`);
+  let url;
+  try { url = new URL(req.url, `http://${HOST}:${PORT}`); } catch { return send(res, 400, { error: 'bad request' }); }
   const p = url.pathname;
 
   try {
@@ -1671,8 +1720,8 @@ async function handler(req, res) {
         const err = await (p === '/api/new' ? newChat() : p === '/api/open' ? openChat(id) : deleteChat(id));
         return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
       }
-      if (p === '/api/review') {
-        const err = await reviewMessage(body.id);
+      if (p === '/api/review' || p === '/api/implement') {
+        const err = await startFrom(body.id, p === '/api/implement');
         return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
       }
       if (p === '/api/terminal') {
@@ -1708,18 +1757,24 @@ function openBrowser(url) {
   try { spawn('open', [url], { stdio: 'ignore', detached: true }).unref(); } catch { /* bez prehliadača */ }
 }
 
-function shutdown() {
+// Agenti bežia vo vlastných skupinách procesov, signál z Terminálu nedostanú – ukončí ich server.
+function killRunning() {
   for (const a of AGENTS) {
     const run = running[a];
     if (run) { try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { /* už skončil */ } }
   }
+}
+function shutdown() {
+  killRunning();
   saveNow();
   process.exit(0);
 }
 
 if (require.main === module) {
   loadState();
-  const server = http.createServer((req, res) => { handler(req, res); });
+  const server = http.createServer((req, res) => {
+    handler(req, res).catch((e) => { process.stderr.write('DUO: požiadavka: ' + e.message + '\n'); res.destroy(); });
+  });
   const url = `http://${HOST}:${PORT}`;
   server.on('error', (e) => {
     if (e.code === 'EADDRINUSE') {
@@ -1737,6 +1792,10 @@ if (require.main === module) {
   });
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  process.on('SIGHUP', shutdown);
+  process.on('exit', killRunning);
+  // Po zatvorení okna Terminálu sa už nedá vypisovať.
+  for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 }
 
 module.exports = { parseDuo, stripDuo, buildArgs, claudeActivity, commandActivity, PROMPTS };

@@ -208,7 +208,9 @@ async function shot(cdp, name, { width, height, dark }) {
     ctrl({ scenario: 'agree', delay: 20000 });
     await cdp.eval(`(() => { const t = document.getElementById('ta'); t.value = 'Ešte otázka.'; t.dispatchEvent(new Event('input')); document.getElementById('send').click(); })()`);
     await sleep(800);
-    check(await cdp.eval(`document.getElementById('ic-cx').classList.contains('busy') && document.getElementById('ic-cx').disabled && !!document.querySelector('.stop')`), 'pracujúci agent: pulz, zakázaná ikona, Zastaviť');
+    check(await cdp.eval(`document.getElementById('ic-cx').classList.contains('busy') && !!document.querySelector('.stop')`), 'pracujúci agent: pulz, Zastaviť');
+    const sel = await cdp.eval(`(() => { const cl = document.getElementById('ic-cl'), cx = document.getElementById('ic-cx'); const v = () => cl.getAttribute('aria-pressed') + '/' + cx.getAttribute('aria-pressed'); const start = v(); cl.click(); cx.click(); const off = v(); cx.click(); cl.click(); return { start, off, end: v() }; })()`);
+    check(sel.off === 'true/false' && sel.end === sel.start, 'pracujúceho agenta možno odznačiť z príjemcov', JSON.stringify(sel));
     await shot(cdp, '04-pracuje-desktop-light', { width: 1280, height: 900 });
     await shot(cdp, '04-pracuje-desktop-dark', { width: 1280, height: 900, dark: true });
     await cdp.eval(`document.querySelector('.stop').click()`);
@@ -385,6 +387,39 @@ async function shot(cdp, name, { width, height, dark }) {
     await waitFor((s) => idle(s) && s.messages.some((m) => m.role === 'codeReviewer'));
     await sleep(600);
     check(await cdp.eval(`(() => { const f = [...document.querySelectorAll('.fids')].map(e => e.textContent); return f.join('|') === 'F1, F2'; })()`), 'rovnaké otázky v jednej karte');
+
+    // Priama implementácia a kontrola kódu na vyžiadanie.
+    ctrl({ scenario: 'agree' });
+    await cdp.eval(`document.getElementById('new').click()`);
+    await sleep(500);
+    await cdp.eval(`(() => { const t = document.getElementById('ta'); t.value = 'Priama úloha'; t.dispatchEvent(new Event('input')); document.getElementById('send').click(); })()`);
+    await sleep(500);
+    await waitFor((s) => idle(s));
+    await sleep(400);
+    const two = await cdp.eval(`[...document.querySelectorAll('.next button')].map(b => b.textContent.trim()).join('|')`);
+    check(/^Implementovať\|Dať posúdiť (Codexu|Claudovi)$/.test(two), 'pod odpoveďou sú dve tlačidlá', two);
+    await shot(cdp, '14-dve-tlacidla', { width: 1280, height: 900 });
+    await cdp.eval(`document.querySelector('.imbtn').click()`);
+    await waitFor((s) => idle(s) && s.messages.some((m) => m.ctype === 'offer'));
+    await sleep(500);
+    const direct = await cdp.eval(`({ offer: document.querySelector('.offer button')?.textContent.trim(), steps: [...document.querySelectorAll('.st')].map(s => s.textContent).join(','), cards: document.querySelectorAll('.card').length, buttons: document.querySelectorAll('.next').length })`);
+    check(/^Skontrolovať (Codexom|Claudom)$/.test(direct.offer) && direct.steps === 'Návrh,Implementácia' && direct.cards === 0 && direct.buttons === 0, 'implementovať bez posúdenia, ponuka kontroly', JSON.stringify(direct));
+    await shot(cdp, '14-ponuka-kontroly', { width: 1280, height: 900 });
+    await cdp.eval(`document.querySelector('.offer button').click()`);
+    await waitFor((s) => idle(s) && s.messages.some((m) => m.role === 'codeReviewer'));
+    await sleep(500);
+    check(await cdp.eval(`!document.querySelector('.offer button') && document.querySelectorAll('.st').length === 4`), 'po vyžiadaní kontroly tlačidlo zmizne a pribudnú fázy');
+
+    // Zoznam s nerovnomerným odsadením sa zobrazí celý.
+    ctrl({ scenario: 'agree', say: '  - prvy\n- druhy\n- treti' });
+    await cdp.eval(`document.getElementById('new').click()`);
+    await sleep(500);
+    await cdp.eval(`(() => { const t = document.getElementById('ta'); t.value = 'zoznam'; t.dispatchEvent(new Event('input')); document.getElementById('send').click(); })()`);
+    await sleep(500);
+    await waitFor((s) => idle(s));
+    await sleep(400);
+    const list = await cdp.eval(`[...[...document.querySelectorAll('.txt')].pop().querySelectorAll('li')].map(l => l.textContent).join(',')`);
+    check(list === 'prvy,druhy,treti', 'nerovnomerne odsadený zoznam je celý', list);
 
     check(cdp.problems.length === 0, 'žiadne chyby v konzole', cdp.problems.join(' | '));
   } finally {

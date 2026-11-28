@@ -20,7 +20,7 @@ Potrebuješ:
 - [Codex CLI](https://github.com/openai/codex) prihlásený príkazom `codex login`
 
 ```bash
-git clone https://github.com/divio1618/duo.git
+git clone https://github.com/div99/duo.git
 cd duo
 ./start.command
 ```
@@ -42,13 +42,13 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 
 1. **Vyber projekt** – klikni na cestu hore.
 2. **Napíš, čo chceš** – jednému agentovi alebo obom. Je to obyčajný chat.
-3. **Daj návrh posúdiť** – tlačidlom pod odpoveďou ho pošleš druhému agentovi.
+3. **Implementuj, alebo daj posúdiť** – pod odpoveďou sú dve tlačidlá. **Implementovať** návrh rovno naprogramuje a kontrolu kódu si potom môžeš vyžiadať. **Dať posúdiť** ho pošle druhému agentovi a pokračuje sa takto:
 4. **Rozhodni** – o sporných bodoch agenti najviac 3 kolá diskutujú. Ak sa nezhodnú, vyberieš ty alebo napíšeš vlastné riešenie.
 5. **Vyber, kto bude programovať** – druhý skontroluje zmeny. Chyby sa opravia, a ak niečo nie je jasné, agent sa ťa opýta. Ak nezmení žiadny súbor, môžeš mu odpovedať a programovanie sa spustí znova.
 
 ## Čo sa hodí vedieť
 
-- **Súbory mení iba ten, kto programuje,** a iba počas programovania a opráv. Inak agenti len čítajú.
+- **Právo meniť súbory dáva DUO iba tomu, kto programuje,** a iba počas programovania a opráv. Ak máš v nastaveniach Claude Code alebo v projekte vlastné povolenia, platia navyše.
 - **Projekt maj v gite,** nech si zmeny vieš skontrolovať a vrátiť.
 - **Zastaviť** sa dá kedykoľvek. Správa počas automatického kroku ho tiež zastaví.
 - **História:** tlačidlo **+** začne nový chat a starý ostane uložený. Nájdeš ho pod hodinami vľavo hore, kde ho môžeš aj zmazať.
@@ -62,6 +62,8 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 - **Platby:** používa sa tvoje predplatné. `ANTHROPIC_API_KEY` sa do `claude` neposiela.
 
 ## Pre vývojárov
+
+`npm run test:ui` a `npm run shots` potrebujú Node.js 22 alebo novší a Google Chrome.
 
 | Príkaz | Čo robí |
 |---|---|

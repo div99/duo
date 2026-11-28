@@ -59,6 +59,8 @@ const duo = (o) => '```duo\n' + JSON.stringify(o) + '\n```';
 const ids = [...prompt.matchAll(/^- (P\d+) /gm)].map((m) => m[1]);
 
 function answer() {
+  // say: pevný text odpovede (test zobrazenia).
+  if (ctrl.say) return { text: ctrl.say };
   switch (role) {
     case 'author':
       return { acts: [['Read', { file_path: path.join(process.cwd(), 'src/app.js') }], ['Grep', { pattern: 'export' }]], text: L('## Návrh: export do CSV\n\n- Autor: ' + tool + '\n- Nový endpoint `GET /export`\n- **Stĺpce**: číslo, dátum\n\n| A | B |\n|---|---|\n| 1 | <b>x</b> |', '## Invoice export to CSV\n\n- New endpoint `GET /api/invoices/export?from=&to=`\n- Stream rows from the database into the response\n- **Columns**: number, date, customer, amount, VAT, status\n- Tests for the date filter and an empty result', '## Export faktúr do CSV\n\n- Nový endpoint `GET /api/invoices/export?from=&to=`\n- Riadky z databázy streamovať priamo do odpovede\n- **Stĺpce**: číslo, dátum, odberateľ, suma, DPH, stav\n- Testy pre filter dátumu a prázdny výsledok') };
@@ -85,7 +87,9 @@ function answer() {
       // nochange: bez odpovede používateľa sa iba opýta a nič nezmení.
       if (scenario === 'nochange' && !prompt.includes('ODPOVED')) return { text: L('Môžem obnoviť súbory?', 'May I restore the files?') };
       // Náhodný obsah, aby každá implementácia znamenala zmenu.
-      if (write) fs.writeFileSync(path.join(process.cwd(), 'impl.txt'), `riadok 1\nriadok 2 ${crypto.randomUUID()}\n`);
+      // touch: iba prepíše zadané súbory.
+      if (write && ctrl.touch) { for (const f of ctrl.touch) fs.writeFileSync(path.join(process.cwd(), f), crypto.randomUUID() + '\n'); }
+      else if (write) fs.writeFileSync(path.join(process.cwd(), 'impl.txt'), `riadok 1\nriadok 2 ${crypto.randomUUID()}\n`);
       return { acts: [['Write', { file_path: path.join(process.cwd(), 'impl.txt') }], ['Bash', { command: 'npm test' }]], text: L('Hotovo. Testy: 3 z 3 prešli.', 'Done. The export streams row by row. Tests: 14 of 14 passed.', 'Hotovo. Export streamuje po riadkoch. Testy: 14 z 14 prešlo.') };
     case 'codereview':
       return { acts: [['Bash', { command: 'git status' }], ['Bash', { command: 'git diff' }]], text: L('Našiel som 3 veci:', 'I found 3 things:') + '\n\n' + duo({ findings: [

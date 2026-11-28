@@ -203,7 +203,8 @@ async function setProject() {
       eq(c.write, shouldWrite, `${c.tool} ${c.role} zápis`);
       if (c.tool === 'claude') {
         assert(c.args.includes('-p') && c.args.includes('stream-json') && c.args.includes('--verbose'), 'príznaky claude');
-        if (!shouldWrite) assert(c.args.some((a) => a.startsWith('--disallowedTools=') && a.includes('Edit')), 'claude bez Edit');
+        if (!shouldWrite) assert(c.args.some((a) => a.startsWith('--disallowedTools=') && a.includes('Edit') && a.includes('--output')), 'claude bez Edit');
+        eq(c.args[c.args.indexOf('--permission-mode') + 1], shouldWrite ? 'acceptEdits' : 'dontAsk', 'režim práv');
       } else {
         eq(c.args.slice(0, 5), ['exec', '--json', '--skip-git-repo-check', '--sandbox', shouldWrite ? 'workspace-write' : 'read-only'], 'príznaky codex');
         assert(!c.args.includes('--full-auto'), 'bez --full-auto');
@@ -760,6 +761,123 @@ async function setProject() {
     s = await toImplement('nic3');
     await decide({ id: lastCard(s, 'unchanged').id, value: 'review' });
     await waitFor((s) => idle(s) && s.messages.some((m) => m.role === 'codeReviewer' && m.status === 'done'), 8000, 'kontrola');
+  });
+
+  await test('Chybná požiadavka server nezhodí', async () => {
+    eq((await req('GET', '//[')).status, 400, 'neplatná adresa');
+    eq((await req('GET', '/api/state')).status, 200, 'server beží ďalej');
+  });
+
+  await test('Správa počas posúdenia ho zastaví a rozhranie sa o tom dozvie', async () => {
+    ctrl({ scenario: 'agree' });
+    await post('/api/new');
+    await msg('Úloha.', ['cl']);
+    await waitFor(done(1), 8000, 'návrh');
+    const events = [];
+    const sse = http.get({ host: '127.0.0.1', port: PORT, path: '/api/events' }, (res) => res.on('data', (c) => { for (const l of String(c).split('\n')) if (l.startsWith('data: ')) { const e = JSON.parse(l.slice(6)); if (e.t === 'wf') events.push(e.wf); } }));
+    sse.on('error', () => {});
+    ctrl({ scenario: 'agree', delay: 1500 });
+    await reviewBy('cx');
+    await waitFor((s) => s.busy.cx, 4000, 'posudzovateľ beží');
+    ctrl({ scenario: 'agree' });
+    await msg('Počkaj.', ['cl']);
+    const s = await waitFor((s) => idle(s) && s, 6000, 'dobehnutie');
+    await sleep(100);
+    sse.destroy();
+    eq(s.messages.find((m) => m.role === 'reviewer').status, 'stopped', 'posudzovateľ zastavený');
+    eq([s.wf.halted, events.pop().halted], [true, true], 'zastavený postup aj v udalosti');
+  });
+
+  await test('Zmeny sa zistia pri diakritike aj pri stovkách nových súborov', async () => {
+    const proj = path.join(TMP, 'zmeny');
+    fs.mkdirSync(proj, { recursive: true });
+    const git = (...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: proj });
+    fs.writeFileSync(path.join(proj, 'účet.js'), 'a\n'); git('init', '-q'); git('add', '.'); git('commit', '-qm', 'init');
+    fs.writeFileSync(path.join(proj, 'účet.js'), 'b\n');
+    for (let i = 0; i < 350; i++) fs.writeFileSync(path.join(proj, 'n' + String(i).padStart(3, '0')), 'x\n');
+    // Náhradný agent prepíše súbor, ktorý bol upravený už predtým, a posledný z nových.
+    ctrl({ scenario: 'agree', touch: ['účet.js', 'n349'] });
+    eq((await post('/api/project', { path: proj })).status, 200, 'projekt');
+    await msg('Úloha.', ['cl']);
+    await waitFor(done(1), 8000, 'návrh');
+    await reviewBy('cx');
+    await waitFor((s) => idle(s) && lastCard(s, 'decision'), 8000, 'karta');
+    await decide({ id: lastCard(await state(), 'decision').id, value: 'cl' });
+    const s = await waitFor((s) => idle(s) && s.messages.some((m) => m.role === 'codeReviewer' && m.status === 'done') && s, 8000, 'kontrola');
+    const diff = s.messages.find((m) => m.role === 'implementing').diff.map((r) => r.path).sort();
+    eq(diff, ['n349', 'účet.js'], 'zistené zmeny');
+  });
+
+  await test('Po „Ukončiť bez zmien“ sa staré zadanie neprenáša', async () => {
+    ctrl({ scenario: 'nochange' });
+    await post('/api/new');
+    await toImplement('nic4');
+    await decide({ id: lastCard(await state(), 'unchanged').id, value: 'end' });
+    ctrl({ scenario: 'agree' });
+    await msg('DRUHA-ULOHA', ['cl']);
+    await waitFor((s) => idle(s) && s.messages[s.messages.length - 1].status === 'done', 8000, 'druhý návrh');
+    const before = calls().length;
+    await reviewBy('cx');
+    await waitFor((s) => idle(s) && calls().length > before, 8000, 'posúdenie');
+    const p = calls()[before].prompt;
+    assert(p.includes('DRUHA-ULOHA') && !p.includes('Úloha.'), 'iba nové zadanie: ' + p.slice(0, 600));
+  });
+
+  await test('Zatvorenie Terminálu (SIGHUP) ukončí server aj agenta', async () => {
+    ctrl({ scenario: 'agree', delay: 5000 });
+    await post('/api/new');
+    await msg('Dlhá úloha.', ['cl']);
+    await waitFor((s) => s.busy.cl, 4000, 'beží');
+    await sleep(200);
+    const agents = () => { try { return execFileSync('pgrep', ['-P', String(server.pid)]).toString().trim().split('\n'); } catch { return []; } };
+    const pids = agents();
+    assert(pids.length, 'agent beží');
+    await new Promise((r) => { server.once('exit', r); server.kill('SIGHUP'); });
+    await sleep(700);
+    const alive = pids.filter((p) => { try { process.kill(Number(p), 0); return true; } catch { return false; } });
+    eq(alive, [], 'agent neprežil');
+    ctrl({ scenario: 'agree' });
+    server = await startServer();
+  });
+
+  await test('Implementovať: bez posúdenia, kontrola kódu iba na vyžiadanie', async () => {
+    ctrl({ scenario: 'agree' });
+    await post('/api/new');
+    await msg('Priama úloha.', ['cl']);
+    let s = await waitFor(done(1), 8000, 'návrh');
+    const author = s.messages.find((m) => m.kind === 'agent');
+    eq((await post('/api/implement', { id: 'zle' })).status, 409, 'neplatná správa');
+    const before = calls().length;
+    eq((await post('/api/implement', { id: author.id })).status, 200, 'implementovať');
+    s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'ponuka kontroly');
+    eq(calls().slice(before).map((c) => `${c.tool}:${c.role}:${c.write}`), ['claude:implement:true'], 'iba implementácia, autorom');
+    assert(calls()[before].prompt.includes('Priama úloha.'), 'zadanie vo výzve');
+    eq([s.wf.done, s.wf.skip, sysTexts(s.messages).pop()], [true, [1, 2, 4, 5], 'done'], 'hotovo bez posúdenia');
+    eq((await post('/api/implement', { id: author.id })).status, 409, 'ten istý návrh druhýkrát nie');
+    const offer = lastCard(s, 'offer');
+    eq((await decide({ id: offer.id, value: 'check' })).status, 200, 'vyžiadaná kontrola');
+    s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'otázka po kontrole');
+    eq(calls().slice(before + 1).map((c) => `${c.tool}:${c.role}:${c.write}`), ['codex:codereview:false', 'claude:triage:false'], 'kontroluje druhý agent');
+    eq(s.wf.skip, [1, 2], 'fázy kontroly pribudli');
+    eq((await decide({ id: offer.id, value: 'check' })).status, 409, 'ponuka sa dá použiť raz');
+  });
+
+  await test('Nový postup zruší starú ponuku kontroly', async () => {
+    ctrl({ scenario: 'agree' });
+    await post('/api/new');
+    await msg('Prvá.', ['cl']);
+    let s = await waitFor(done(1), 8000, 'návrh');
+    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
+    s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'ponuka');
+    const offer = lastCard(s, 'offer');
+    await msg('Druhá.', ['cx']);
+    await waitFor((s) => idle(s) && s.messages[s.messages.length - 1].status === 'done', 8000, 'odpoveď');
+    await reviewBy('cl');
+    s = await waitFor((s) => idle(s) && lastCard(s, 'decision') && s, 8000, 'posúdenie');
+    eq([s.messages.find((m) => m.id === offer.id).picked, s.wf.skip], ['stale', []], 'ponuka zrušená');
+    eq((await decide({ id: offer.id, value: 'check' })).status, 409, 'už neplatí');
+    assert(calls().filter((c) => c.role === 'review').pop().prompt.includes('nie je chyba'), 'posudzovateľ vie, že ide o návrh');
+    assert(calls().filter((c) => c.tool === 'claude' && !c.write).pop().args.some((a) => a.startsWith('--allowedTools=') && a.includes('git ls-files')), 'claude smie git ls-files');
   });
 
   await test('Chýbajúce CLI → chyba v chate', async () => {
