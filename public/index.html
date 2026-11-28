@@ -13,7 +13,8 @@
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
-body{-webkit-font-smoothing:antialiased;font-feature-settings:"ss01" 0;background:var(--bg);color:var(--ink);font:15px/1.55 Geist,-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;overflow:hidden;display:flex;flex-direction:column;position:fixed;inset:0}
+body{-webkit-font-smoothing:antialiased;font-feature-settings:"ss01" 0;background:var(--bg);color:var(--ink);font:15px/1.55 Geist,-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;overflow:hidden;display:flex;position:fixed;inset:0}
+.app{flex:1;display:flex;flex-direction:column;min-height:0}
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .top{display:flex;align-items:center;gap:16px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--side);flex-wrap:wrap}
@@ -143,6 +144,33 @@ textarea:focus-visible{outline:none}
 .thm svg{display:block}
 .raw{font-size:12px;color:var(--mute);margin-top:6px}
 
+/* História chatov */
+.thm[hidden]{display:none}
+.thm[aria-expanded=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.hist{width:300px;flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line);background:var(--side)}
+.hist[hidden],.shade[hidden]{display:none}
+.hh{display:flex;align-items:center;justify-content:space-between;height:53px;flex:none;padding:0 12px 0 16px;border-bottom:1px solid var(--line)}
+.hh b{font-weight:600}
+.hlist{flex:1;min-height:0;overflow-y:auto;padding:0 8px 12px}
+.grp{font-size:12px;color:var(--mute);padding:12px 8px 6px}
+.it{display:flex;align-items:center;gap:4px;border-radius:10px;padding-right:6px;transition:background .15s}
+.it:hover{background:var(--bub)}
+.it.on{background:var(--bg);box-shadow:inset 0 0 0 1px var(--line)}
+.itx{flex:1;display:block;border:0;background:none;text-align:left;padding:8px;border-radius:10px;min-height:52px}
+.itt{display:block;font-size:14px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.it.on .itt{font-weight:600}
+.itm{display:flex;gap:5px;font-size:12px;color:var(--mute);white-space:nowrap}
+.itm .pr,.itm .bdg{overflow:hidden;text-overflow:ellipsis}
+.bdg{margin-left:2px;font-weight:600;color:var(--ink)}
+.idel{flex:none;width:30px;height:30px;border:0;border-radius:8px;background:var(--bg);color:var(--mute);display:grid;place-items:center;padding:0;opacity:0;transition:opacity .15s,color .15s}
+.it:hover .idel,.idel:focus-visible{opacity:1}
+.idel:hover{color:var(--no)}
+@media(hover:none){.idel{opacity:.6}}
+.hnone{font-size:13px;color:var(--mute);padding:16px 8px;text-align:center}
+.shade{position:fixed;inset:0;z-index:9;background:rgba(0,0,0,.35)}
+@media(min-width:801px){.shade{display:none}}
+@media(max-width:800px){.hist{position:fixed;top:0;bottom:0;left:0;z-index:10;width:min(300px,86vw);box-shadow:0 0 32px rgba(0,0,0,.2)}}
+
 /* Doplnky aplikácie */
 .steps:empty{display:none}
 .proj{display:flex;align-items:center;gap:4px;max-width:34%;flex:0 1 auto}
@@ -189,7 +217,14 @@ textarea:focus-visible{outline:none}
 </style>
 </head>
 <body>
+<aside class="hist" id="hist" hidden>
+  <div class="hh"><b id="histTitle">História</b><button class="thm" id="histClose" type="button"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
+  <div class="hlist" id="hlist"></div>
+</aside>
+<div class="shade" id="shade" hidden></div>
+<div class="app">
 <header class="top">
+  <button class="thm" id="histBtn" type="button" aria-controls="hist" aria-expanded="false" hidden><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9M2.5 2v2.7h2.7M8 5v3.2l2.1 1.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <div class="tmark" aria-label="DUO"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><defs><mask id="mk-top"><rect width="48" height="48" fill="#fff"/><rect x="15.5" y="15.5" width="29" height="29" rx="9.5" fill="#000"/></mask></defs><rect x="5" y="5" width="26" height="26" rx="8" fill="var(--cl)" mask="url(#mk-top)"/><rect x="17" y="17" width="26" height="26" rx="8" fill="var(--cx)"/></svg><span>duo</span></div>
   <div class="proj"><span id="projLbl">Projekt</span><button class="path" id="path" type="button">…</button></div>
   <nav class="steps" id="steps"></nav>
@@ -215,6 +250,7 @@ textarea:focus-visible{outline:none}
     </div>
   </div>
 </footer>
+</div>
 <script>
 'use strict';
 {
@@ -230,7 +266,11 @@ const I18N = {
     project: 'Projekt', projectFolder: 'Priečinok projektu',
     pathTitle: (p) => `${p} – kliknutím vyberieš iný priečinok (pravým klikom napíšeš cestu)`,
     steps: ['Návrh', 'Posúdenie', 'Diskusia', 'Implementácia', 'Review', 'Opravy'], stepsAria: 'Fázy', healthAria: 'Stav nástrojov', langAria: 'Jazyk',
-    newChat: 'Nový chat', newChatConfirm: 'Začať nový chat? Celá história sa vymaže a agenti začnú novú konverzáciu.',
+    newChat: 'Nový chat', history: 'História', close: 'Zavrieť', today: 'Dnes', yesterday: 'Včera', older: 'Staršie', noChats: 'Zatiaľ žiadne chaty.',
+    waiting: 'čaká na rozhodnutie', untitled: 'Chat bez názvu', del: 'Zmazať',
+    delConfirm: (t) => `Zmazať chat „${t}“? Správy aj obrázky sa natrvalo odstránia.`,
+    busyConfirm: 'Agent ešte pracuje. Ak z chatu odídeš, zastaví sa. Pokračovať?',
+    restart: 'Beží staršia verzia servera. Reštartuj DUO a obnov stránku.',
     message: 'Správa', placeholder: 'Napíš správu…', send: 'Odoslať',
     intro: 'Vyber agenta ikonou dole a napíš, čo chceš urobiť.', notFound: 'nenájdené', working: 'pracuje',
     stepsLabel: (n) => `${n} ${plSk(n, 'krok', 'kroky', 'krokov')} · zobraziť`,
@@ -259,12 +299,13 @@ const I18N = {
     err: {
       notFoundCl: 'Príkaz „claude“ sa nenašiel. Nainštaluj Claude Code a prihlás sa príkazom claude.',
       notFoundCx: 'Príkaz „codex“ sa nenašiel. Nainštaluj Codex CLI a prihlás sa príkazom codex login.',
-      spawnFail: 'Proces sa nepodarilo spustiť.', agentError: (p) => `${N[p.a]} skončil s chybou.`, exitCode: (p) => `${p.bin} skončil s kódom ${p.code}.`,
+      spawnFail: 'Proces sa nepodarilo spustiť.', projectMissing: (p) => `Priečinok projektu už neexistuje: ${p.path}`, agentError: (p) => `${N[p.a]} skončil s chybou.`, exitCode: (p) => `${p.bin} skončil s kódom ${p.code}.`,
     },
     api: {
       decisionInvalid: 'Rozhodnutie už neplatí.', invalidChoice: 'Neplatná voľba.', cannotReview: 'Túto odpoveď sa nedá posúdiť.', missingText: 'Chýba text alebo príjemca.',
       pickerOpen: 'Okno na výber priečinka je už otvorené.', pickerMacOnly: 'Výber priečinka funguje iba na macOS.', pickerFail: 'Okno na výber priečinka sa nepodarilo otvoriť.',
       folderMissing: 'Priečinok neexistuje.', notFolder: 'Toto nie je priečinok.', noServer: 'Server neodpovedá.',
+      switching: 'Práve sa prepína chat, skús to znova.', chatMissing: 'Chat sa nenašiel.',
       imageType: 'Podporované sú obrázky PNG, JPG, GIF a WebP.', imageTooBig: 'Obrázok je väčší ako 10 MB.',
     },
   },
@@ -272,7 +313,11 @@ const I18N = {
     project: 'Project', projectFolder: 'Project folder',
     pathTitle: (p) => `${p} – click to choose another folder (right-click to type a path)`,
     steps: ['Proposal', 'Review', 'Discussion', 'Implementation', 'Code review', 'Fixes'], stepsAria: 'Steps', healthAria: 'Tool status', langAria: 'Language',
-    newChat: 'New chat', newChatConfirm: 'Start a new chat? The whole history will be deleted and the agents will start a new conversation.',
+    newChat: 'New chat', history: 'History', close: 'Close', today: 'Today', yesterday: 'Yesterday', older: 'Older', noChats: 'No chats yet.',
+    waiting: 'waiting for decision', untitled: 'Untitled chat', del: 'Delete',
+    delConfirm: (t) => `Delete the chat "${t}"? Its messages and images will be permanently removed.`,
+    busyConfirm: 'An agent is still working. Leaving this chat will stop it. Continue?',
+    restart: 'An older server version is running. Restart DUO and reload the page.',
     message: 'Message', placeholder: 'Write a message…', send: 'Send',
     intro: 'Pick an agent with the icon below and write what you want to do.', notFound: 'not found', working: 'working',
     stepsLabel: (n) => `${n} ${plEn(n, 'step', 'steps')} · show`,
@@ -301,12 +346,13 @@ const I18N = {
     err: {
       notFoundCl: 'The command "claude" was not found. Install Claude Code and log in with the command claude.',
       notFoundCx: 'The command "codex" was not found. Install Codex CLI and log in with the command codex login.',
-      spawnFail: 'Could not start the process.', agentError: (p) => `${N[p.a]} ended with an error.`, exitCode: (p) => `${p.bin} exited with code ${p.code}.`,
+      spawnFail: 'Could not start the process.', projectMissing: (p) => `The project folder no longer exists: ${p.path}`, agentError: (p) => `${N[p.a]} ended with an error.`, exitCode: (p) => `${p.bin} exited with code ${p.code}.`,
     },
     api: {
       decisionInvalid: 'This decision is no longer valid.', invalidChoice: 'Invalid choice.', cannotReview: 'This answer cannot be reviewed.', missingText: 'Missing text or recipient.',
       pickerOpen: 'The folder picker is already open.', pickerMacOnly: 'The folder picker works only on macOS.', pickerFail: 'Could not open the folder picker.',
       folderMissing: 'The folder does not exist.', notFolder: 'This is not a folder.', noServer: 'The server does not respond.',
+      switching: 'The chat is being switched, try again.', chatMissing: 'The chat was not found.',
       imageType: 'Supported images are PNG, JPG, GIF and WebP.', imageTooBig: 'The image is larger than 10 MB.',
     },
   },
@@ -319,7 +365,7 @@ const sysText = (m) => (m.key && T().sys[m.key] ? T().sys[m.key](m.params || {})
 const errText = (m) => [m.errKey ? fmt(T().err[m.errKey], m.errParams) : '', m.err || ''].filter(Boolean).join('\n\n');
 const SEND_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-const S = { msgs: new Map(), busy: { cl: false, cx: false }, icons: { cl: null, cx: null }, project: '', projectLabel: '', sel: loadSel(), health: null, att: [] };
+const S = { msgs: new Map(), busy: { cl: false, cx: false }, icons: { cl: null, cx: null }, project: '', projectLabel: '', sel: loadSel(), health: null, att: [], chats: null, chat: '' };
 const openLogs = new Set();
 const els = new Map();
 
@@ -498,6 +544,7 @@ function editProject() {
       e.preventDefault();
       if (busy) return;
       busy = true;
+      if (inp.value !== S.projectLabel && !leaveOk()) { busy = false; inp.focus(); return; }
       const r = await api('/api/project', { path: inp.value });
       busy = false;
       if (r.ok) { S.project = r.project; S.projectLabel = r.projectLabel; close(); b.focus(); }
@@ -510,7 +557,7 @@ function editProject() {
 // Klik na cestu otvorí okno macOS na výber priečinka. Ak nejde otvoriť, cesta sa dá napísať.
 let picking = false;
 $('path').addEventListener('click', async () => {
-  if (picking) return;
+  if (picking || !leaveOk()) return;
   picking = true;
   const b = $('path');
   b.setAttribute('aria-busy', 'true');
@@ -797,6 +844,71 @@ function updateCard(el, m) {
   });
 }
 
+// ---------- história chatov ----------
+const TRASH_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.7 9h6.6l.7-9M6.6 7v4M9.4 7v4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const narrow = matchMedia('(max-width: 800px)');
+// Odchod z chatu zastaví pracujúcich agentov – vtedy sa treba opýtať.
+const leaveOk = () => !(S.busy.cl || S.busy.cx) || confirm(T().busyConfirm);
+const chatTitle = (c) => c.title || T().untitled;
+
+function chatTime(ts) {
+  const d = new Date(ts), now = new Date();
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const prev = new Date(day); prev.setDate(day.getDate() - 1);
+  const loc = LANG === 'en' ? 'en-GB' : 'sk-SK';
+  if (d >= prev) return { group: d >= day ? 'today' : 'yesterday', label: d.toLocaleTimeString(loc, { hour: '2-digit', minute: '2-digit' }) };
+  const opt = { day: 'numeric', month: LANG === 'en' ? 'short' : 'numeric' };
+  if (d.getFullYear() !== now.getFullYear()) opt.year = 'numeric';
+  return { group: 'older', label: d.toLocaleDateString(loc, opt) };
+}
+
+function renderHist() {
+  $('histBtn').hidden = !S.chats;
+  const list = $('hlist');
+  let h = '', group = '';
+  for (const c of S.chats || []) {
+    const t = chatTime(c.updated), on = c.id === S.chat;
+    if (t.group !== group) { group = t.group; h += `<div class="grp">${esc(T()[group])}</div>`; }
+    h += `<div class="it${on ? ' on' : ''}" data-id="${esc(c.id)}"><button class="itx" type="button"${on ? ' aria-current="true"' : ''} title="${esc(chatTitle(c))}"><span class="itt">${esc(chatTitle(c))}</span><span class="itm"><span class="pr" title="${esc(c.projectLabel)}">${esc(c.name)}</span><span>·</span><span>${esc(t.label)}</span>${c.waiting ? `<span class="bdg">${esc(T().waiting)}</span>` : ''}</span></button><button class="idel" type="button" aria-label="${esc(T().del)}" title="${esc(T().del)}">${TRASH_SVG}</button></div>`;
+  }
+  if (!h) h = `<div class="hnone">${esc(T().noChats)}</div>`;
+  if (list._h !== h) { list.innerHTML = h; list._h = h; }
+}
+
+function showHist(open) {
+  $('hist').hidden = !open;
+  $('shade').hidden = !open;
+  $('histBtn').setAttribute('aria-expanded', String(open));
+  if (open) renderHist();
+}
+// Otvorenie panelu sa na širokej obrazovke pamätá.
+function toggleHist(open) {
+  showHist(open);
+  if (!narrow.matches) { try { localStorage.setItem('duo.hist', open ? '1' : '0'); } catch {} }
+}
+$('histBtn').addEventListener('click', () => toggleHist($('hist').hidden));
+for (const id of ['histClose', 'shade']) $(id).addEventListener('click', () => { toggleHist(false); $('histBtn').focus(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('hist').hidden && (narrow.matches || $('hist').contains(document.activeElement))) { toggleHist(false); $('histBtn').focus(); } });
+$('hlist').addEventListener('click', async (e) => {
+  const it = e.target.closest('.it');
+  if (!it) return;
+  const c = (S.chats || []).find((x) => x.id === it.dataset.id);
+  if (!c) return;
+  if (e.target.closest('.idel')) {
+    if (!confirm(T().delConfirm(chatTitle(c).slice(0, 60)))) return;
+    const r = await api('/api/delete', { id: c.id });
+    if (!r.ok) alert(r.error);
+    return;
+  }
+  if (c.id !== S.chat) {
+    if (!leaveOk()) return;
+    const r = await api('/api/open', { id: c.id });
+    if (!r.ok) { alert(r.error); return; }
+  }
+  if (narrow.matches) showHist(false);
+  ta.focus({ preventScroll: true });
+});
+
 // ---------- pole na písanie ----------
 function grow() { ta.style.height = 'auto'; ta.style.height = Math.max(36, Math.min(ta.scrollHeight, 120)) + 'px'; sendBtn.disabled = !ta.value.trim() && !S.att.length; }
 
@@ -857,10 +969,12 @@ function connect() {
       S.project = ev.project; S.projectLabel = ev.projectLabel; S.busy = ev.busy; S.icons = ev.icons || S.icons;
       LANG = ev.lang === 'en' ? 'en' : 'sk';
       applyStatic();
-      renderProject(); renderSteps(ev.wf); renderIcons(); renderAll(ev.messages);
+      S.chats = ev.chats || null; S.chat = ev.chat || '';
+      renderProject(); renderSteps(ev.wf); renderIcons(); renderAll(ev.messages); renderHist();
     } else if (ev.t === 'lang') { if (ev.lang !== LANG) { LANG = ev.lang; relabel(); } }
     else if (ev.t === 'msg') upsert(ev.m);
     else if (ev.t === 'wf') renderSteps(ev.wf);
+    else if (ev.t === 'chats') { S.chats = ev.chats; S.chat = ev.chat; renderHist(); }
     else if (ev.t === 'busy') { S.busy = ev.busy; renderIcons(); refreshReviewButtons(); }
     else if (ev.t === 'project') { S.project = ev.project; S.projectLabel = ev.projectLabel; renderProject(); }
     else if (ev.t === 'icons') { S.icons = ev.icons; renderIcons(); for (const [id, m] of S.msgs) { const el = els.get(id); if (el && (m.kind === 'agent' || m.kind === 'card')) { const n = build(m); el.replaceWith(n); els.set(id, n); } } }
@@ -885,7 +999,9 @@ $('thm').addEventListener('click', () => {
 });
 
 $('new').addEventListener('click', async () => {
-  if (S.msgs.size && !confirm(T().newChatConfirm)) return;
+  // Starší server by pri novom chate históriu zmazal.
+  if (!S.chats) { alert(T().restart); return; }
+  if (S.msgs.size && !leaveOk()) return;
   await api('/api/new');
   ta.focus({ preventScroll: true });
 });
@@ -901,6 +1017,11 @@ function applyStatic() {
   $('lang').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.l === LANG)));
   $('new').setAttribute('aria-label', t.newChat);
   $('new').title = t.newChat;
+  $('histBtn').setAttribute('aria-label', t.history);
+  $('histBtn').title = t.history;
+  $('histTitle').textContent = t.history;
+  $('histClose').setAttribute('aria-label', t.close);
+  $('histClose').title = t.close;
   $('taLbl').textContent = t.message;
   ta.placeholder = t.placeholder;
   sendBtn.setAttribute('aria-label', t.send);
@@ -913,6 +1034,7 @@ function relabel() {
   renderHealth();
   renderIcons();
   renderSteps(S.wf);
+  renderHist();
   const top = thread.scrollTop;
   renderAll([...S.msgs.values()]);
   thread.scrollTop = top;
@@ -928,6 +1050,7 @@ $('lang').addEventListener('click', (e) => {
 applyStatic();
 renderIcons();
 renderIntro();
+try { if (!narrow.matches && localStorage.getItem('duo.hist') === '1') showHist(true); } catch {}
 grow();
 loadHealth();
 connect();

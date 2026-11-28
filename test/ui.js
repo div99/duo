@@ -267,12 +267,51 @@ async function shot(cdp, name, { width, height, dark }) {
     check((await state()).lang === 'en', 'EN: jazyk uložený na serveri');
     await shot(cdp, '09-en-desktop-light', { width: 1280, height: 900 });
     await shot(cdp, '09-en-mobile-light', { width: 390, height: 844 });
-    const layEn = await cdp.eval(`({ hscroll: document.documentElement.scrollWidth > innerWidth, oneRow: ['.tmark', '.proj', '#lang', '#new', '#thm'].every((q) => Math.abs(document.querySelector(q).getBoundingClientRect().top - document.querySelector('#lang').getBoundingClientRect().top) < 12) })`);
+    const layEn = await cdp.eval(`({ hscroll: document.documentElement.scrollWidth > innerWidth, oneRow: ['#histBtn', '.tmark', '.proj', '#lang', '#new', '#thm'].every((q) => Math.abs(document.querySelector(q).getBoundingClientRect().top - document.querySelector('#lang').getBoundingClientRect().top) < 12) })`);
     check(!layEn.hscroll && layEn.oneRow, '390 px: logo, cesta, SK|EN, + a režim v jednom riadku', JSON.stringify(layEn));
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
     await cdp.eval(`document.querySelector('#lang button[data-l="sk"]').click()`);
     await sleep(500);
     check(await cdp.eval(`document.getElementById('ta').placeholder === 'Napíš správu…' && [...document.querySelectorAll('.sys')].some(s => s.textContent === 'Hotovo')`), 'SK: späť v slovenčine');
+
+    // História chatov.
+    const H = `document.getElementById('hist')`;
+    const closed = await cdp.eval(`({ hidden: ${H}.hidden, btn: !document.getElementById('histBtn').hidden, left: document.querySelector('.top').getBoundingClientRect().left })`);
+    check(closed.hidden && closed.btn && closed.left === 0, 'história: zatvorená, ostane iba tlačidlo', JSON.stringify(closed));
+    await shot(cdp, '11-historia-zatvorena', { width: 1280, height: 900 });
+    await cdp.eval(`document.getElementById('new').click()`);
+    await sleep(600);
+    check(await cdp.eval(`!!document.getElementById('intro') && !document.querySelector('.msg')`), 'nový chat bez potvrdzovania');
+    await cdp.eval(`(() => { const t = document.getElementById('ta'); t.value = 'Druhý chat'; t.dispatchEvent(new Event('input')); document.getElementById('send').click(); })()`);
+    await sleep(500);
+    await waitFor((s) => idle(s));
+    await cdp.eval(`document.getElementById('histBtn').click()`);
+    await sleep(400);
+    const open = await cdp.eval(`({ w: ${H}.getBoundingClientRect().width, left: document.querySelector('.top').getBoundingClientRect().left, items: [...document.querySelectorAll('.itt')].map(e => e.textContent), on: document.querySelector('.it.on .itt')?.textContent, grp: document.querySelector('.grp')?.textContent })`);
+    check(open.w === 300 && open.left === 300 && open.items.length === 2 && open.on === 'Druhý chat' && open.grp === 'Dnes', 'história: otvorený panel so zoznamom', JSON.stringify(open));
+    await shot(cdp, '11-historia-otvorena', { width: 1280, height: 900 });
+    await shot(cdp, '11-historia-otvorena-dark', { width: 1280, height: 900, dark: true });
+    await cdp.eval(`document.getElementById('thm').click()`);
+    await cdp.eval(`document.querySelectorAll('.itx')[1].click()`);
+    await sleep(600);
+    check(await cdp.eval(`document.querySelectorAll('.msg').length > 3 && !!document.querySelector('.card') && document.querySelectorAll('.it')[1].classList.contains('on')`), 'história: starší chat sa otvorí celý');
+    await cdp.send('Page.reload');
+    await sleep(1000);
+    check(await cdp.eval(`!${H}.hidden`), 'história: otvorený panel sa pamätá');
+    await cdp.eval(`window.confirm = () => true; document.querySelectorAll('.idel')[0].click()`);
+    await sleep(500);
+    check(await cdp.eval(`document.querySelectorAll('.it').length === 1`), 'história: zmazanie chatu');
+    await cdp.eval(`document.getElementById('histClose').click()`);
+    check(await cdp.eval(`${H}.hidden && document.querySelector('.top').getBoundingClientRect().left === 0`), 'história: krížik panel zatvorí');
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await sleep(300);
+    await cdp.eval(`document.getElementById('histBtn').click()`);
+    await sleep(400);
+    check(await cdp.eval(`getComputedStyle(${H}).position === 'fixed' && !document.getElementById('shade').hidden && document.documentElement.scrollWidth <= innerWidth`), '390 px: panel prekryje chat');
+    await shot(cdp, '11-historia-mobil', { width: 390, height: 844 });
+    await cdp.eval(`document.querySelector('.itx').click()`);
+    await sleep(300);
+    check(await cdp.eval(`${H}.hidden && document.getElementById('shade').hidden`), '390 px: po výbere sa panel zatvorí');
 
     check(cdp.problems.length === 0, 'žiadne chyby v konzole', cdp.problems.join(' | '));
   } finally {

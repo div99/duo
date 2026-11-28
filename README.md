@@ -2,9 +2,7 @@
 
 **English** | [Slovensky](README.sk.md)
 
-**One chat for Claude Code and Codex.** Pick who you write to with an icon. One agent proposes a solution, the other reviews it, they discuss the disputed points – and you decide. Then one implements, the other does a code review, and the findings get fixed.
-
-A local web app for macOS. No API keys (it uses the subscription login of both CLIs), no dependencies, runs only on `127.0.0.1`.
+**One chat for Claude Code and Codex.** One agent proposes a solution, the other reviews it and you decide. Then one writes the code and the other checks it.
 
 ![Discussion and decision](docs/en-decision-desktop-light.png)
 
@@ -13,119 +11,59 @@ A local web app for macOS. No API keys (it uses the subscription login of both C
   <img src="docs/en-done-mobile-light.png" width="26%" alt="Mobile view">
 </p>
 
-## Features
-
-- **Two agents in one thread** – [Claude Code](https://docs.anthropic.com/en/docs/claude-code) (`claude`) and [Codex CLI](https://github.com/openai/codex) (`codex`). Send a message to one or both.
-- **Plain chat first** – a message to an agent is always an ordinary conversation. You start the collaboration with the **Ask … to review** button under an answer.
-- **Mutual review** – the reviewer splits its comments into points with the status *agree* / *disagree*.
-- **Automatic discussion** – the agents discuss only the disputed points, at most 3 rounds. What stays open, you decide in a summary.
-- **Implementation, code review, fixes** – the other agent checks `git diff`, the implementer fixes the findings, skips them (with a reason), or asks you.
-- **Safe permissions** – only the implementing agent can edit files, and only during implementation and fixes.
-- **Live activity** – see what the agent is doing (reading a file, running a command, editing a file…) and the full step log.
-- **Slovak and English** – the **SK | EN** switch in the top bar changes the interface and earlier messages, and the agents answer in the chosen language. Slovak is the default.
-- **macOS folder picker**, **New chat** button, **light and dark mode** (light by default), keyboard access, mobile layout.
-- **History** is stored in `data/state.json` in the app folder and survives a page reload and a restart.
-
-## Requirements
-
-| | |
-|---|---|
-| System | macOS |
-| Node.js | 18 or newer |
-| Claude Code | the `claude` command, logged in with a subscription |
-| Codex CLI | the `codex` command, logged in with `codex login` |
-
-No npm packages – only the Node.js standard library. The [Geist](https://vercel.com/font) font (SIL OFL 1.1 license) is included in `public/fonts/`.
-
 ## Getting started
+
+You need:
+
+- macOS and Node.js 18 or newer
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) logged in with a subscription (the `claude` command)
+- [Codex CLI](https://github.com/openai/codex) logged in with `codex login`
 
 ```bash
 git clone https://github.com/divio1618/duo.git
 cd duo
-./start.command        # or: node server.js
+./start.command
 ```
 
-In Finder, just double-click `start.command`. DUO opens in the browser at <http://127.0.0.1:4545>. Switch the language to English with **SK | EN** in the top bar.
-
-> [!NOTE]
-> DUO always runs `claude` with your subscription. If you also have an `ANTHROPIC_API_KEY` set, DUO simply does not pass it to `claude`, so you are not charged for API usage. Your key is not changed.
+DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-click `start.command` in Finder. There is nothing else to install and you need no API keys. The interface starts in Slovak – switch it with **SK | EN** in the top bar.
 
 ## How to use it
 
-1. Click the path in the top bar and choose the project folder (right-click to type a path).
-2. Pick an agent (or both) with the icons and write what you want. A message is always a plain chat – for a task, the agent writes a proposal.
-3. Under the agent's last answer, click **Ask Codex to review** (or **Ask Claude to review**). The other agent as the **reviewer** returns points with agree or disagree.
-4. If there are disputed points, a **discussion** starts (at most 3 rounds). If they do not agree, you decide each point.
-5. Choose who will **implement** it. The other agent switches to the **code reviewer** role.
-6. The implementer assesses the findings: *fix*, *skip*, or *ask* – questions appear in the chat.
-7. After the fixes, **Done** appears.
+1. **Choose a project** – click the path at the top.
+2. **Write what you want** – to one agent or both. It is an ordinary chat.
+3. **Ask for a review** – the button under an answer sends it to the other agent.
+4. **Decide** – the agents discuss disputed points for at most 3 rounds. If they do not agree, you choose or write your own solution.
+5. **Choose who writes the code** – the other one checks the changes. Problems get fixed, and if something is unclear, the agent asks you.
 
-**A task for both at once:** both answer independently, and each answer has a button to have it reviewed by the other agent. The reviewer also takes its own solution into account.
+## Good to know
 
-While a workflow runs, the review buttons are hidden. A message during an automatic step stops it. **Stop** ends the running process. **+** in the top bar starts a new chat (the history is deleted).
+- **Only the implementing agent changes files,** and only while implementing and fixing. Otherwise the agents just read.
+- **Keep your project in git,** so you can check and revert the changes.
+- **Stop** works at any time. A message during an automatic step stops it too.
+- **History:** **+** starts a new chat and keeps the old one. Find it under the clock button at the top left, where you can also delete it.
+- **Every chat belongs to one project.** Changing the project starts a new chat.
+- **Screenshots** go into a message with `Cmd+V`.
+- **Language and look:** Slovak or English, light or dark mode.
+- **Local:** DUO runs on your computer and saves chats in the `data/` folder. Messages to the agents go through their services (Anthropic, OpenAI).
+- **Billing:** your subscription is used. `ANTHROPIC_API_KEY` is not passed to `claude`.
 
-| Step | Who | Permissions |
-|---|---|---|
-| Proposal | author | read only |
-| Review, discussion | both | read only |
-| Implementation | implementer | read and write |
-| Code review | the other agent | read only |
-| Fixes | implementer | read and write |
+## For developers
 
-## How it works
+| Command | What it does |
+|---|---|
+| `npm test` | server tests |
+| `npm run test:ui` | interface tests in Chrome |
+| `npm run shots` | new screenshots into `docs/` |
 
-```
-browser ──SSE / JSON──▶ server.js (127.0.0.1:4545) ──spawn──▶ claude -p --output-format stream-json …
-                              │                         └────▶ codex exec --json --sandbox … [resume <id>]
-                              └── data/state.json
-```
+| Variable | Meaning |
+|---|---|
+| `DUO_PORT` | port (default `4545`) |
+| `DUO_HOME` | data folder (default `data/`) |
+| `DUO_NO_OPEN` | do not open the browser |
+| `CHROME` | path to Chrome for tests and screenshots |
 
-- The server controls the whole workflow; the UI only shows it (Server-Sent Events).
-- Each agent has its own session (`--resume` / `codex exec resume`), so it remembers the context.
-- The agents end their answers with a ` ```duo ` block with JSON (verdict, points, findings, triage). DUO does not show it as text but as a table with chips. If the block is invalid, it sends one repair prompt.
-- Writing: `claude --permission-mode acceptEdits` or `codex --sandbox workspace-write` only for the implementer; all other roles are `read-only` with the editing tools disabled.
-- Chat messages store keys, not finished text, so switching the language also translates earlier messages.
-- The server accepts only requests from the origin `127.0.0.1` / `localhost`.
+- `server.js` – server, running the agents, workflow control
+- `public/index.html` – user interface
+- `test/` – tests with stand-in CLIs, they do not use your subscription limits
 
-## Structure
-
-```
-duo/
-├── server.js          HTTP server, running the CLIs, workflow control, prompt templates (sk / en)
-├── public/
-│   ├── index.html     user interface (inline CSS and JavaScript, sk / en texts)
-│   ├── logo.svg       logo and favicon
-│   ├── fonts/         Geist and Geist Mono
-│   └── icons/         Claude and Codex logos
-├── start.command      double-click start
-├── test/
-│   ├── run.js         server and workflow tests
-│   ├── ui.js          Chrome test (light/dark mode, 390 px, language switch, console)
-│   ├── shots.js       screenshots for the README (sk / en)
-│   ├── fake-cli.js    stand-in for claude and codex
-│   └── bin/           launchers for the stand-in CLIs
-└── docs/              screenshots for the README
-```
-
-## Tests
-
-The tests use stand-in CLIs that print sample JSON events – they do not call the real `claude` or `codex` and do not change any of your projects.
-
-```bash
-npm test          # server, workflow, permissions, discussion, repair prompts, restart, language
-npm run test:ui   # headless Chrome: look, mobile, language switch, console errors
-npm run shots     # new screenshots into docs/ (Slovak and English)
-```
-
-`test:ui` and `shots` need Google Chrome in `/Applications` (or its path in the `CHROME` variable).
-
-## Environment settings
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `DUO_PORT` | `4545` | server port |
-| `DUO_HOME` | `data/` in the DUO folder | folder with the state |
-| `DUO_NO_OPEN` | – | do not open the browser on start |
-
-> [!WARNING]
-> The implementing agent changes files in the chosen folder. Use a project under git, so you can check and revert the changes.
+The [Geist](https://vercel.com/font) font is licensed under SIL OFL 1.1.

@@ -8,13 +8,17 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
+const crypto = require('crypto');
 
 const PORT = Number(process.env.DUO_PORT) || 4545;
 const HOST = '127.0.0.1';
 // História sa ukladá v priečinku aplikácie (data/), nie v domovskom priečinku.
 const DUO_HOME = process.env.DUO_HOME || path.join(__dirname, 'data');
+// state.json drží iba otvorený chat a jazyk, každý chat má vlastný súbor v chats/.
 const STATE_FILE = path.join(DUO_HOME, 'state.json');
-// Obrázky vložené do správ (Cmd+V). Mažú sa pri Novom chate.
+const CHATS_DIR = path.join(DUO_HOME, 'chats');
+const CHAT_ID = /^[a-f0-9]{16}$/;
+// Obrázky vložené do správ (Cmd+V). Mažú sa spolu s chatom.
 const UPLOAD_DIR = path.join(DUO_HOME, 'uploads');
 const IMG_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 const IMG_NAME = /^[a-f0-9]{24}\.(png|jpg|gif|webp)$/;
@@ -69,40 +73,107 @@ const untilde = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.joi
 // ---------------------------------------------------------------------------
 // Stav
 
-let state = {
-  v: 1,
-  seq: 0,
-  project: os.homedir(),
-  lang: 'sk',
-  sessions: { cl: null, cx: null },
-  messages: [],
-  wf: null,
-};
+const emptyChat = (project) => ({ id: crypto.randomBytes(8).toString('hex'), project, sessions: { cl: null, cx: null }, messages: [], wf: null, updated: 0 });
+
+// state = jazyk, počítadlo správ a otvorený chat.
+let state = { seq: 0, lang: 'sk', ...emptyChat(os.homedir()) };
 const LANGS = ['sk', 'en'];
 const lang = () => (state.lang === 'en' ? 'en' : 'sk');
 
-function loadState() {
-  try {
-    const s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8'));
-    if (s && Array.isArray(s.messages)) state = { ...state, ...s };
-  } catch { /* nový stav */ }
-  // Procesy po reštarte servera už nebežia.
-  let changed = false;
-  for (const m of state.messages) {
-    if (m.kind === 'agent' && m.status === 'running') { m.status = 'stopped'; changed = true; }
-  }
-  if (state.wf && !state.wf.waiting && state.wf.step !== 'done') state.wf.halted = true;
-  if (changed) saveNow();
+// Zoznam uložených chatov pre históriu (id → popis).
+const chats = new Map();
+const chatPath = (id) => path.join(CHATS_DIR, id + '.json');
+const chatData = (c) => ({ id: c.id, project: c.project, sessions: c.sessions, messages: c.messages, wf: c.wf, updated: c.updated });
+function chatMeta(c) {
+  const first = c.messages.find((m) => m.kind === 'user');
+  return {
+    id: c.id,
+    title: String((first && first.text) || '').replace(/\s+/g, ' ').trim().slice(0, 120),
+    project: c.project,
+    updated: c.updated,
+    waiting: !!(c.wf && c.wf.waiting),
+    images: c.messages.flatMap((m) => m.images || []),
+  };
+}
+function chatList() {
+  const all = new Map(chats);
+  // Otvorený chat môže byť novší ako jeho uložený súbor.
+  if (state.messages.length) all.set(state.id, chatMeta(state));
+  return [...all.values()]
+    .sort((a, b) => b.updated - a.updated)
+    .map(({ images, ...m }) => ({ ...m, name: path.basename(m.project) || m.project, projectLabel: tilde(m.project) }));
 }
 
+// Procesy po reštarte servera už nebežia.
+function normalizeChat(c) {
+  for (const m of c.messages) if (m.kind === 'agent' && m.status === 'running') m.status = 'stopped';
+  if (c.wf && !c.wf.waiting && c.wf.step !== 'done') c.wf.halted = true;
+  const last = c.messages[c.messages.length - 1];
+  return {
+    id: c.id,
+    project: typeof c.project === 'string' ? c.project : os.homedir(),
+    sessions: { cl: null, cx: null, ...c.sessions },
+    messages: c.messages,
+    wf: c.wf || null,
+    updated: c.updated || (last && last.ts) || 0,
+  };
+}
+function readChat(id) {
+  try {
+    const c = JSON.parse(fs.readFileSync(chatPath(id), 'utf8'));
+    return c && c.id === id && Array.isArray(c.messages) ? normalizeChat(c) : null;
+  } catch { return null; }
+}
+// Číslo správy musí byť jedinečné naprieč všetkými chatmi.
+const maxSeq = (messages) => messages.reduce((n, m) => Math.max(n, parseInt(String(m.id).slice(1), 36) || 0), 0);
+
+function loadState() {
+  let files = [];
+  try { files = fs.readdirSync(CHATS_DIR); } catch { /* zatiaľ žiadne chaty */ }
+  for (const f of files) {
+    const id = f.replace(/\.json$/, '');
+    const c = f.endsWith('.json') && CHAT_ID.test(id) ? readChat(id) : null;
+    if (!c) continue;
+    chats.set(id, chatMeta(c));
+    state.seq = Math.max(state.seq, maxSeq(c.messages));
+  }
+  let s = null;
+  try { s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { /* nový stav */ }
+  if (!s) return;
+  state.seq = Math.max(state.seq, s.seq || 0);
+  if (LANGS.includes(s.lang)) state.lang = s.lang;
+  if (typeof s.project === 'string') state.project = s.project;
+  if (Array.isArray(s.messages)) {
+    // Starší formát: jediný chat priamo v state.json. Presunie sa do histórie.
+    Object.assign(state, normalizeChat({ ...s, id: state.id, updated: 0 }));
+  } else if (CHAT_ID.test(s.current)) {
+    const c = readChat(s.current);
+    if (c) Object.assign(state, c);
+    // Poškodený súbor chatu sa nesmie prepísať – ostane nové id.
+    else if (!fs.existsSync(chatPath(s.current))) state.id = s.current;
+  }
+  saveNow();
+}
+
+function writeJson(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.renameSync(tmp, file);
+}
 let saveTimer = null;
 function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
   try {
-    fs.mkdirSync(DUO_HOME, { recursive: true });
-    const tmp = STATE_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(state));
-    fs.renameSync(tmp, STATE_FILE);
+    // Prázdny chat sa do histórie neukladá. Chat sa zapíše skôr ako state.json.
+    if (state.messages.length) {
+      writeJson(chatPath(state.id), chatData(state));
+      const meta = chatMeta(state);
+      const changed = JSON.stringify(chats.get(state.id)) !== JSON.stringify(meta);
+      chats.set(state.id, meta);
+      if (changed) emitChats();
+    }
+    writeJson(STATE_FILE, { v: 2, seq: state.seq, lang: state.lang, current: state.id, project: state.project });
   } catch (e) { process.stderr.write('DUO: stav sa nepodarilo uložiť: ' + e.message + '\n'); }
 }
 function save() { if (!saveTimer) saveTimer = setTimeout(saveNow, 200); }
@@ -124,6 +195,7 @@ function wfView() {
   return { active: true, step: STEP_INDEX[w.step] ?? -1, done: w.step === 'done', halted: !!w.halted };
 }
 function emitWf() { emit({ t: 'wf', wf: wfView() }); save(); }
+function emitChats() { emit({ t: 'chats', chat: state.id, chats: chatList() }); }
 
 const running = { cl: null, cx: null };
 const busyView = () => ({ cl: !!running.cl, cx: !!running.cx });
@@ -143,6 +215,8 @@ function snapshot() {
     project: state.project,
     projectLabel: tilde(state.project),
     lang: state.lang,
+    chat: state.id,
+    chats: chatList(),
     messages: state.messages,
     wf: wfView(),
     busy: busyView(),
@@ -158,12 +232,14 @@ const newId = () => 'm' + (++state.seq).toString(36);
 function push(m) {
   m.id = newId();
   m.ts = Date.now();
+  state.updated = m.ts;
   state.messages.push(m);
   emit({ t: 'msg', m });
   save();
   return m;
 }
-function upd(m) { emit({ t: 'msg', m }); save(); }
+// Správa z iného (už zatvoreného) chatu sa do otvoreného neposiela.
+function upd(m) { if (!state.messages.includes(m)) return; emit({ t: 'msg', m }); save(); }
 // Systémové hlásenie: kľúč a parametre, text skladá rozhranie v zvolenom jazyku.
 function sys(key, params = {}) { return push({ kind: 'sys', key, params }); }
 const findMsg = (id) => state.messages.find((m) => m.id === id);
@@ -561,6 +637,8 @@ function imageNote(paths) {
 function execCli(agent, prompt, write, hooks, images = []) {
   return new Promise((resolve) => {
     const sid = state.sessions[agent];
+    // Chat z histórie môže ukazovať na priečinok, ktorý už neexistuje.
+    if (!fs.existsSync(state.project)) return resolve({ status: 'error', error: { key: 'projectMissing', params: { path: tilde(state.project) } }, texts: [] });
     if (agent === 'cl' && images.length) prompt = imageNote(images) + prompt;
     const args = buildArgs(agent, prompt, write, sid, images);
     let proc;
@@ -733,6 +811,15 @@ async function runAgent(agent, role, prompt, opts = {}) {
 let autoToken = 0;
 const stopAuto = () => ++autoToken;
 
+// Rozbehnuté kroky. Pri prepnutí chatu sa počká, kým uložia svoj stav.
+const jobs = new Set();
+function track(promise) {
+  const j = promise.catch(fail).finally(() => jobs.delete(j));
+  jobs.add(j);
+}
+let switching = false;
+let epoch = 0; // zvýši sa pri každom prepnutí chatu
+
 // Skontroluje, či automatický postup môže pokračovať.
 function alive(tok, w, res) {
   const ok = tok === autoToken && state.wf === w && (!res || res.status === 'ok');
@@ -746,9 +833,11 @@ function setStep(w, step) { w.step = step; w.halted = false; emitWf(); }
 async function reviewMessage(id) {
   const m = findMsg(String(id || ''));
   if (!m || m.kind !== 'agent' || m.role !== '' || m.status !== 'done' || !str(m.text)) return 'cannotReview';
+  const ep = epoch;
   stopAuto();
   await Promise.all(AGENTS.map(killAgent));
   await new Promise((r) => setTimeout(r, 0));
+  if (ep !== epoch) return 'switching';
   const tok = autoToken;
   const A = m.agent;
   const R = other(A);
@@ -761,7 +850,7 @@ async function reviewMessage(id) {
   const dual = state.messages.slice(u + 1, e).some((x) => x.kind === 'agent' && x.agent === R && x.role === '' && x.status === 'done' && str(x.text));
   state.wf = { id: newId(), step: 'proposal', author: A, reviewer: R, proposal: m.text, authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
   sys('reviewStart', { r: R, a: A });
-  startReview(lang() === 'en' ? 'Review this proposal.' : 'Posúď tento návrh.', tok, dual).catch(fail);
+  track(startReview(lang() === 'en' ? 'Review this proposal.' : 'Posúď tento návrh.', tok, dual));
   return null;
 }
 
@@ -879,6 +968,7 @@ async function implement(w, I, tok) {
   setStep(w, 'implement');
   sys('permission', { a: I });
   const before = await gitSnapshot();
+  if (!alive(tok, w)) return;
   const res = await runAgent(I, 'implementing', P().implement({ w }), { write: true, auto: true });
   const diff = changeSummary(before, await gitSnapshot());
   if (diff) { res.msg.diff = diff; upd(res.msg); }
@@ -928,6 +1018,7 @@ async function fixStep(w, tok) {
   if (!work.length) return finishWf(w);
   setStep(w, 'fix');
   const before = await gitSnapshot();
+  if (!alive(tok, w)) return;
   const res = await runAgent(w.implementer, 'fixing', P().fix({ w }), { write: true, auto: true });
   const diff = changeSummary(before, await gitSnapshot());
   if (diff) { res.msg.diff = diff; upd(res.msg); }
@@ -945,6 +1036,7 @@ function finishWf(w) {
 // Používateľské akcie
 
 async function onMessage(text, to, images = []) {
+  const ep = epoch;
   push({ kind: 'user', to, text, images });
   stopAuto();
   // Zastav automatické kroky a procesy agentov, ktorým ide nová správa.
@@ -958,6 +1050,7 @@ async function onMessage(text, to, images = []) {
   await Promise.all(kills);
   // Nechaj prerušené kroky dokončiť ich stav (halted).
   await new Promise((r) => setTimeout(r, 0));
+  if (ep !== epoch) return;
 
   // Správa je vždy rozhovor. Posúdenie sa spúšťa iba tlačidlom pod odpoveďou.
   const w = state.wf;
@@ -981,7 +1074,7 @@ function onDecision(body) {
     if (!AGENTS.includes(body.value)) return 'invalidChoice';
     card.picked = body.value;
     upd(card);
-    implement(w, body.value, stopAuto()).catch(fail);
+    track(implement(w, body.value, stopAuto()));
     return null;
   }
 
@@ -1017,7 +1110,7 @@ function onDecision(body) {
     if (t) t.answer = card.answer;
     upd(card);
     const all = w.questions.every((id) => { const c = findMsg(id); return c && c.picked; });
-    if (all) fixStep(w, stopAuto()).catch(fail); else save();
+    if (all) track(fixStep(w, stopAuto())); else save();
     return null;
   }
   return 'invalidChoice';
@@ -1032,16 +1125,51 @@ async function onStop() {
   save();
 }
 
-// Nový chat: zastaví agentov, vymaže históriu, postup aj relácie. Projekt ostane.
+// Odchod z otvoreného chatu: zastaví agentov, uloží ho a otvorí ďalší.
+async function switchChat(next) {
+  if (switching) return 'switching';
+  switching = true;
+  try {
+    epoch++;
+    await onStop();
+    await Promise.all([...jobs]);
+    saveNow();
+    Object.assign(state, next);
+    saveNow();
+    emit(snapshot());
+    return null;
+  } finally { switching = false; }
+}
+
+// Nový chat: doterajší ostane v histórii. Projekt ostane.
 async function newChat() {
-  stopAuto();
-  await Promise.all(AGENTS.map(killAgent));
-  state.messages = [];
-  state.sessions = { cl: null, cx: null };
-  state.wf = null;
-  fs.rmSync(UPLOAD_DIR, { recursive: true, force: true });
-  saveNow();
-  emit(snapshot());
+  if (!state.messages.length) return null;
+  return switchChat(emptyChat(state.project));
+}
+
+async function openChat(id) {
+  if (id === state.id) return null;
+  const chat = chats.has(id) ? readChat(id) : null;
+  if (!chat) return 'chatMissing';
+  return switchChat(chat);
+}
+
+// Zmaže chat z histórie aj s jeho obrázkami.
+async function deleteChat(id) {
+  const open = id === state.id && state.messages.length > 0;
+  if (!open && !chats.has(id)) return 'chatMissing';
+  if (id === state.id) {
+    const err = await switchChat(emptyChat(state.project));
+    if (err) return err;
+  }
+  const meta = chats.get(id);
+  if (!meta) return null;
+  fs.rmSync(chatPath(id), { force: true });
+  chats.delete(id);
+  const used = new Set([...chats.values()].flatMap((c) => c.images));
+  for (const img of meta.images) if (IMG_NAME.test(img) && !used.has(img)) fs.rmSync(imagePath(img), { force: true });
+  emitChats();
+  return null;
 }
 
 // Okno macOS na výber priečinka (osascript). Vráti cestu, null pri zrušení, alebo chybu.
@@ -1077,14 +1205,12 @@ async function setProject(p) {
   try { st = fs.statSync(abs); } catch { return 'folderMissing'; }
   if (!st.isDirectory()) return 'notFolder';
   if (abs === state.project) return null;
-  stopAuto();
-  await Promise.all(AGENTS.map(killAgent));
+  // Chat patrí k jednému projektu: pri rozpísanom chate sa pre nový projekt začne nový.
+  if (state.messages.length) return switchChat(emptyChat(abs));
   state.project = abs;
   state.sessions = { cl: null, cx: null };
-  state.wf = null;
   emit({ t: 'project', project: abs, projectLabel: tilde(abs) });
-  emitWf();
-  if (state.messages.length) sys('projectChanged', { path: tilde(abs) });
+  save();
   return null;
 }
 
@@ -1222,6 +1348,8 @@ async function handler(req, res) {
     if (req.method === 'POST') {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'json' });
       const body = await readBody(req, p === '/api/upload' ? 15e6 : 1e6);
+      // Počas prepínania chatu sa neprijímajú zmeny, aby neskončili v nesprávnom chate.
+      if (switching && !['/api/upload', '/api/lang', '/api/stop'].includes(p)) return send(res, 409, { error: 'switching' });
       if (p === '/api/message') {
         const to = Array.isArray(body.to) ? AGENTS.filter((a) => body.to.includes(a)) : [];
         const images = Array.isArray(body.images) ? body.images.map(String).filter((id) => IMG_NAME.test(id) && fs.existsSync(imagePath(id))).slice(0, MAX_IMAGES) : [];
@@ -1231,7 +1359,7 @@ async function handler(req, res) {
           const err = await setProject(body.project);
           if (err) return send(res, 400, { error: err });
         }
-        onMessage(text, to, images).catch(fail);
+        track(onMessage(text, to, images));
         return send(res, 200, { ok: true });
       }
       if (p === '/api/upload') {
@@ -1240,7 +1368,7 @@ async function handler(req, res) {
         if (!ext) return send(res, 400, { error: 'imageType' });
         const buf = Buffer.from(m[2], 'base64');
         if (!buf.length || buf.length > MAX_IMAGE_BYTES) return send(res, 400, { error: 'imageTooBig' });
-        const id = require('crypto').randomBytes(12).toString('hex') + '.' + ext;
+        const id = crypto.randomBytes(12).toString('hex') + '.' + ext;
         fs.mkdirSync(UPLOAD_DIR, { recursive: true });
         fs.writeFileSync(imagePath(id), buf);
         return send(res, 200, { ok: true, id });
@@ -1257,7 +1385,11 @@ async function handler(req, res) {
         emit({ t: 'lang', lang: state.lang });
         return send(res, 200, { ok: true, lang: state.lang });
       }
-      if (p === '/api/new') { await newChat(); return send(res, 200, { ok: true }); }
+      if (p === '/api/new' || p === '/api/open' || p === '/api/delete') {
+        const id = str(body.id);
+        const err = await (p === '/api/new' ? newChat() : p === '/api/open' ? openChat(id) : deleteChat(id));
+        return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
+      }
       if (p === '/api/review') {
         const err = await reviewMessage(body.id);
         return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });

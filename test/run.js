@@ -60,6 +60,8 @@ function req(method, p, body, headers = {}, host = '127.0.0.1') {
   });
 }
 const state = async () => (await req('GET', '/api/state')).json;
+const readJson = (...p) => JSON.parse(fs.readFileSync(path.join(HOME_DIR, ...p), 'utf8'));
+const post = (p, body = {}) => req('POST', p, body);
 const msg = (text, to) => req('POST', '/api/message', { text, to });
 const decide = (body) => req('POST', '/api/decision', body);
 
@@ -88,7 +90,7 @@ async function test(name, fn) {
   catch (e) { results.push([false, name, e.message]); console.log('  ✗ ' + name + '\n      ' + e.message); }
 }
 
-// Zmena projektu tam a späť zruší postup a relácie.
+// Zmena projektu tam a späť otvorí nový prázdny chat bez postupu a relácií.
 async function reset() {
   const p2 = path.join(TMP, 'projekt2');
   fs.mkdirSync(p2, { recursive: true });
@@ -221,7 +223,7 @@ async function setProject() {
     assert(!cr.text.includes('```duo'), 'blok duo sa nezobrazuje');
     eq(cr.text, 'Našiel som 3 veci:', 'codex agent_message → text');
     assert(!s.messages.some((m) => m.err), 'varovanie item.type=error nie je chyba');
-    const saved = JSON.parse(fs.readFileSync(path.join(HOME_DIR, 'state.json'), 'utf8'));
+    const saved = readJson('chats', readJson('state.json').current + '.json');
     assert(saved.sessions.cl && saved.sessions.cx, 'session ID uložené');
     const cs = calls();
     const cx = cs.filter((c) => c.tool === 'codex');
@@ -466,8 +468,11 @@ async function setProject() {
     assert(cx.args.includes('--image=' + fs.realpathSync(file)) || cx.args.includes('--image=' + file), 'codex --image: ' + cx.args.join(' '));
     const cl = cs.find((c) => c.tool === 'claude');
     assert(cl.args.some((a) => a.startsWith('--add-dir=')) && cl.prompt.includes(file) && cl.prompt.includes('nástrojom Read'), 'claude: prístup k priečinku a cesta vo výzve');
+    const id = (await state()).chat;
     await req('POST', '/api/new', {});
-    assert(!fs.existsSync(file), 'Nový chat zmaže obrázky');
+    assert(fs.existsSync(file), 'Nový chat obrázky ponechá');
+    eq((await post('/api/delete', { id })).status, 200, 'zmazanie chatu');
+    assert(!fs.existsSync(file), 'zmazanie chatu zmaže obrázky');
   });
 
   await test('10. Obnovenie stránky a reštart servera: celá história', async () => {
@@ -497,19 +502,106 @@ async function setProject() {
     ctrl({ scenario: 'agree', delay: 0 });
   });
 
-  await test('Nový chat vymaže históriu, postup aj relácie, projekt ostane', async () => {
-    ctrl({ scenario: 'agree', delay: 400 });
-    await msg('Úloha.', ['cl']);
-    await waitFor((s) => s.busy.cl, 4000, 'beží');
-    eq((await req('POST', '/api/new', {})).status, 200, 'POST /api/new');
+  const done = (n) => (s) => idle(s) && s.messages.filter((m) => m.kind === 'agent' && m.status === 'done').length === n && s;
+  let first, second;
+  await test('História: nový chat uloží doterajší a otvorí prázdny', async () => {
+    ctrl({ scenario: 'agree' });
+    await post('/api/new');
+    await msg('Prvý chat.', ['cl']);
+    first = (await waitFor(done(1), 8000, 'odpoveď')).chat;
+    eq((await post('/api/new')).status, 200, 'POST /api/new');
     const s = await state();
-    eq(s.messages.length, 0, 'žiadne správy');
-    eq(s.wf.active, false, 'žiadny postup');
-    eq(s.busy, { cl: false, cx: false }, 'agenti zastavení');
-    eq(s.project, PROJ, 'projekt ostal');
-    const saved = JSON.parse(fs.readFileSync(path.join(HOME_DIR, 'state.json'), 'utf8'));
-    eq([saved.messages.length, saved.sessions], [0, { cl: null, cx: null }], 'uložený stav');
+    eq([s.messages.length, s.wf.active, s.project], [0, false, PROJ], 'prázdny chat, rovnaký projekt');
+    assert(s.chat !== first, 'nové id');
+    const item = s.chats.find((c) => c.id === first);
+    eq([item.title, item.name, item.waiting], ['Prvý chat.', 'projekt', false], 'položka v histórii');
+    assert(!s.chats.some((c) => c.id === s.chat), 'prázdny chat v zozname nie je');
+    await post('/api/new');
+    eq((await state()).chat, s.chat, 'druhý Nový chat nad prázdnym nič nerobí');
+  });
+
+  await test('História: otvorenie chatu obnoví správy a relácie agentov', async () => {
+    await msg('Druhý chat.', ['cl']);
+    second = (await waitFor(done(1), 8000, 'odpoveď')).chat;
+    eq((await state()).chats.map((c) => c.id).slice(0, 2), [second, first], 'najnovší hore');
+    const sid = readJson('chats', first + '.json').sessions.cl;
+    eq((await post('/api/open', { id: first })).status, 200, 'POST /api/open');
+    let s = await state();
+    eq([s.chat, s.messages[0].text], [first, 'Prvý chat.'], 'obsah prvého chatu');
+    eq(s.chats.map((c) => c.id).slice(0, 2), [second, first], 'otvorenie nemení poradie');
+    const before = calls().length;
+    await msg('Pokračujeme.', ['cl']);
+    s = await waitFor(done(2), 8000, 'pokračovanie');
+    eq(calls().slice(before)[0].sid, sid, 'claude --resume relácie toho chatu');
+    const ids = [first, second].flatMap((id) => readJson('chats', id + '.json').messages.map((m) => m.id));
+    eq(new Set(ids).size, ids.length, 'čísla správ sú jedinečné');
+    eq((await post('/api/open', { id: '../state' })).status, 409, 'neplatné id');
+  });
+
+  await test('História: prepnutie počas práce zastaví agenta a nič nepretečie do druhého chatu', async () => {
+    ctrl({ scenario: 'agree', delay: 1500 });
+    await msg('Dlhá úloha.', ['cl']);
+    await waitFor((s) => s.busy.cl, 4000, 'beží');
+    eq((await post('/api/open', { id: second })).status, 200, 'prepnutie');
+    const s = await state();
+    eq([s.chat, s.busy, s.messages.length], [second, { cl: false, cx: false }, 2], 'druhý chat bez cudzích správ');
+    await sleep(600);
+    eq((await state()).messages.length, 2, 'ani neskôr nič nepribudne');
+    const old = readJson('chats', first + '.json').messages;
+    eq(old.filter((m) => m.kind === 'agent').pop().status, 'stopped', 'zastavená odpoveď ostala v prvom chate');
+    eq(old.pop().key, 'stopped', 'hlásenie Zastavené');
     ctrl({ scenario: 'agree', delay: 0 });
+  });
+
+  await test('História: čakajúce rozhodnutie funguje aj po návrate a po reštarte', async () => {
+    await reviewBy('cx');
+    await waitFor((s) => lastCard(s, 'decision') && idle(s), 8000, 'karta');
+    await post('/api/new');
+    eq((await state()).chats.find((c) => c.id === second).waiting, true, 'označenie čaká na rozhodnutie');
+    await stopServer(server);
+    server = await startServer();
+    eq((await state()).chats.length >= 2, true, 'história po reštarte');
+    await post('/api/open', { id: second });
+    const card = lastCard(await state(), 'decision');
+    eq((await decide({ id: card.id, value: 'cl' })).status, 200, 'rozhodnutie');
+    await waitFor((s) => lastCard(s, 'question') && idle(s), 8000, 'implementácia pokračuje');
+  });
+
+  await test('História: zmena projektu začne nový chat, starý si svoj projekt pamätá', async () => {
+    const p3 = path.join(TMP, 'projekt3');
+    fs.mkdirSync(p3, { recursive: true });
+    eq((await post('/api/project', { path: p3 })).status, 200, 'zmena projektu');
+    let s = await state();
+    eq([s.messages.length, s.project], [0, p3], 'nový chat v novom projekte');
+    await post('/api/open', { id: second });
+    s = await state();
+    eq(s.project, PROJ, 'projekt chatu');
+    fs.rmSync(p3, { recursive: true });
+  });
+
+  await test('História: zmazanie chatu (aj otvoreného)', async () => {
+    eq((await post('/api/delete', { id: first })).status, 200, 'zmazanie');
+    assert(!fs.existsSync(path.join(HOME_DIR, 'chats', first + '.json')), 'súbor zmazaný');
+    eq((await post('/api/delete', { id: second })).status, 200, 'zmazanie otvoreného');
+    const s = await state();
+    eq([s.messages.length, s.chats.some((c) => c.id === first || c.id === second)], [0, false], 'prázdny chat');
+    assert(!fs.existsSync(path.join(HOME_DIR, 'chats', second + '.json')), 'súbor sa neobnovil');
+    eq((await post('/api/delete', { id: second })).status, 409, 'neexistujúci chat');
+  });
+
+  await test('História: starý state.json (jeden chat) sa presunie do histórie', async () => {
+    await stopServer(server);
+    const home = path.join(TMP, 'stary');
+    fs.mkdirSync(home, { recursive: true });
+    const old = { v: 1, seq: 2, project: PROJ, lang: 'en', sessions: { cl: 's-cl', cx: null }, wf: null, messages: [{ kind: 'user', to: ['cl'], text: 'Starý chat', id: 'm1', ts: 1000 }, { kind: 'agent', agent: 'cl', role: '', status: 'done', acts: [], text: 'Ahoj', id: 'm2', ts: 2000 }] };
+    fs.writeFileSync(path.join(home, 'state.json'), JSON.stringify(old));
+    server = await startServer({ DUO_HOME: home });
+    const s = await state();
+    eq([s.lang, s.project, s.messages.length, s.chats.length, s.chats[0].title, s.chats[0].updated], ['en', PROJ, 2, 1, 'Starý chat', 2000], 'presunutý chat');
+    const chat = JSON.parse(fs.readFileSync(path.join(home, 'chats', s.chat + '.json'), 'utf8'));
+    eq([chat.sessions.cl, chat.messages.length], ['s-cl', 2], 'súbor chatu');
+    const saved = JSON.parse(fs.readFileSync(path.join(home, 'state.json'), 'utf8'));
+    eq([saved.v, saved.current, saved.messages], [2, s.chat, undefined], 'nový state.json');
   });
 
   await test('Výber priečinka (okno macOS) nastaví projekt', async () => {
