@@ -27,6 +27,17 @@ cd duo
 
 DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-click `start.command` in Finder. There is nothing else to install and you need no API keys. The interface starts in Slovak – switch it with **SK | EN** in the top bar.
 
+### App in the Dock (optional)
+
+```bash
+./macos/build.sh
+```
+
+- This creates `DUO.app` with its own window. Drag it to the Dock.
+- No Terminal needed. `Cmd+Q` quits the app and the server.
+- Building requires Apple Command Line Tools (`xcode-select --install`).
+- If you move the DUO folder, build the app again.
+
 ## How to use it
 
 1. **Choose a project** – click the path at the top.
@@ -64,6 +75,7 @@ DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-clic
 
 - `server.js` – server, running the agents, workflow control
 - `public/index.html` – user interface
+- `macos/` – source of the macOS app
 - `test/` – tests with stand-in CLIs, they do not use your subscription limits
 
 The [Geist](https://vercel.com/font) font is licensed under SIL OFL 1.1.

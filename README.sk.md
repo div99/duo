@@ -27,6 +27,17 @@ cd duo
 
 DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo Finderi dvakrát kliknúť na `start.command`. Nič ďalšie sa neinštaluje a API kľúče netreba.
 
+### Appka v Docku (nepovinné)
+
+```bash
+./macos/build.sh
+```
+
+- Vznikne `DUO.app` s vlastným oknom. Potiahni ju do Docku.
+- Terminál nepotrebuje. `Cmd+Q` ukončí appku aj server.
+- Na zostavenie treba Apple Command Line Tools (`xcode-select --install`).
+- Ak priečinok DUO presunieš, zostav appku znova.
+
 ## Ako sa používa
 
 1. **Vyber projekt** – klikni na cestu hore.
@@ -64,6 +75,7 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 
 - `server.js` – server, spúšťanie agentov, riadenie postupu
 - `public/index.html` – rozhranie
+- `macos/` – zdrojový kód appky pre macOS
 - `test/` – testy s náhradnými CLI, nemíňajú limity predplatného
 
 Písmo [Geist](https://vercel.com/font) je pod licenciou SIL OFL 1.1.
