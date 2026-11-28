@@ -53,6 +53,7 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 - **Zastaviť** sa dá kedykoľvek. Správa počas automatického kroku ho tiež zastaví.
 - **História:** tlačidlo **+** začne nový chat a starý ostane uložený. Nájdeš ho pod hodinami vľavo hore, kde ho môžeš aj zmazať.
 - **Každý chat patrí k jednému projektu.** Keď projekt zmeníš, začne sa nový chat.
+- **Súbory a zmeny:** tlačidlo vpravo hore otvorí strom projektu a nekomitnuté zmeny z gitu. Iba na čítanie.
 - **Terminál:** ikona `>_` vedľa cesty ho otvorí v priečinku projektu.
 - **Screenshot** vložíš do správy cez `Cmd+V`.
 - **Jazyk a vzhľad:** slovenčina alebo angličtina, svetlý alebo tmavý režim.

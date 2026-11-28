@@ -53,6 +53,7 @@ DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-clic
 - **Stop** works at any time. A message during an automatic step stops it too.
 - **History:** **+** starts a new chat and keeps the old one. Find it under the clock button at the top left, where you can also delete it.
 - **Every chat belongs to one project.** Changing the project starts a new chat.
+- **Files and changes:** the button at the top right opens the project tree and uncommitted git changes. Read only.
 - **Terminal:** the `>_` icon next to the path opens it in the project folder.
 - **Screenshots** go into a message with `Cmd+V`.
 - **Language and look:** Slovak or English, light or dark mode.

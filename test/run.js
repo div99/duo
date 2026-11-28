@@ -626,6 +626,40 @@ async function setProject() {
     eq(fs.readFileSync(opened, 'utf8'), PROJ, 'priečinok projektu, nie z požiadavky');
   });
 
+  await test('Panel Projekt: strom súborov a zmeny z gitu', async () => {
+    const repo = path.join(TMP, 'repo');
+    const w = (f, t) => { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), t); };
+    const git = (...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: repo });
+    w('src/app.js', 'a\nb\nc\n'); w('src/old.js', 'x\n'); w('same.txt', 'rovnaké\n'); w('.gitignore', '.env\n'); w('.env', 'TAJNE=1\n');
+    git('init', '-q'); git('add', '.'); git('commit', '-qm', 'init');
+    w('src/app.js', 'a\nB\nc\n'); fs.rmSync(path.join(repo, 'src/old.js')); w('src/new súbor.js', '1\n2\n'); fs.writeFileSync(path.join(repo, 'obr.bin'), Buffer.from([1, 0, 2]));
+    eq((await post('/api/project', { path: repo })).status, 200, 'projekt');
+    const get = (p) => req('GET', p);
+    const list = (await get('/api/files')).json;
+    const by = Object.fromEntries(list.files.map((f) => [f.path, f]));
+    eq([list.git, by['src/app.js'].status, by['src/app.js'].add, by['src/app.js'].del, by['src/old.js'].status, by['src/new súbor.js'].status, by['src/new súbor.js'].add, by['same.txt'].status], [true, 'M', 1, 1, 'D', 'A', 2, undefined], 'stavy súborov');
+    assert(!by['.env'], 'ignorovaný súbor v zozname nie je');
+    const diff = async (f) => (await get('/api/diff?path=' + encodeURIComponent(f)));
+    eq((await diff('src/app.js')).json.rows.slice(1), [[' ', 1, 'a'], ['-', 2, 'b'], ['+', 2, 'B'], [' ', 3, 'c']], 'diff zmeneného');
+    eq((await diff('src/new súbor.js')).json.rows, [['+', 1, '1'], ['+', 2, '2']], 'nový súbor');
+    eq((await diff('src/old.js')).json.rows.slice(1), [['-', 1, 'x']], 'zmazaný súbor');
+    eq((await diff('obr.bin')).json.binary, true, 'binárny');
+    for (const bad of ['.env', '../duo-home/state.json', '/etc/hosts', 'same.txt', '']) eq((await diff(bad)).status, 400, 'odmietnuté: ' + bad);
+    eq((await req('GET', '/api/files', null, { Origin: 'http://example.com' })).status, 403, 'cudzí origin');
+  });
+
+  await test('Panel Projekt: priečinok bez gitu sa prechádza po jednom', async () => {
+    const plain = path.join(TMP, 'bezgitu');
+    fs.mkdirSync(path.join(plain, 'dnu'), { recursive: true });
+    fs.writeFileSync(path.join(plain, 'dnu', 'a.txt'), 'a');
+    fs.symlinkSync('/etc', path.join(plain, 'von'));
+    eq((await post('/api/project', { path: plain })).status, 200, 'projekt');
+    const top = (await req('GET', '/api/files')).json;
+    eq([top.git, top.files.map((f) => [f.path, !!f.dir]).sort()], [false, [['dnu', true], ['von', false]]], 'vrchná úroveň');
+    eq((await req('GET', '/api/files?dir=dnu')).json.files.map((f) => f.path), ['dnu/a.txt'], 'podpriečinok');
+    for (const bad of ['..', 'von', '/etc']) eq((await req('GET', '/api/files?dir=' + encodeURIComponent(bad))).status, 400, 'mimo projektu: ' + bad);
+  });
+
   await test('Chýbajúce CLI → chyba v chate', async () => {
     await stopServer(server);
     const fakeHome = path.join(TMP, 'home');

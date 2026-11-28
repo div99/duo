@@ -328,6 +328,36 @@ async function shot(cdp, name, { width, height, dark }) {
     await sleep(300);
     check(await cdp.eval(`${H}.hidden && document.getElementById('shade').hidden`), '390 px: po výbere sa panel zatvorí');
 
+    // Panel Projekt: strom a diff.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
+    fs.writeFileSync(path.join(PROJ, 'README.md'), '# app\n\nNový riadok.\n');
+    const P = `document.getElementById('files')`;
+    await cdp.eval(`document.getElementById('filesBtn').click()`);
+    await sleep(900);
+    const panel = await cdp.eval(`({ w: ${P}.getBoundingClientRect().width, right: Math.round(${P}.getBoundingClientRect().right), badges: [...document.querySelectorAll('.badge')].map(b => b.textContent).join(''), sel: document.querySelector('.tr.on .n')?.textContent, plus: [...document.querySelectorAll('.dl.p')].map(l => l.textContent).join('|'), hscroll: document.documentElement.scrollWidth > innerWidth })`);
+    check(panel.w === 420 && panel.right === 1280 && panel.badges.includes('M') && panel.sel && panel.plus && !panel.hscroll, 'panel Projekt: strom so zmenami a diff', JSON.stringify(panel));
+    await cdp.eval(`[...document.querySelectorAll('.tr[data-file]')].find(b => b.dataset.file === 'README.md').click()`);
+    await sleep(600);
+    check(await cdp.eval(`[...document.querySelectorAll('.dl.p')].some(l => l.textContent.includes('Nový riadok.'))`), 'panel Projekt: klik na súbor ukáže jeho diff');
+    await shot(cdp, '12-panel-projekt', { width: 1280, height: 900 });
+    await shot(cdp, '12-panel-projekt-dark', { width: 1280, height: 900, dark: true });
+    await cdp.eval(`document.getElementById('thm').click()`);
+    await cdp.eval(`document.getElementById('histBtn').click()`);
+    await sleep(400);
+    const both = await cdp.eval(`({ app: document.querySelector('.app').getBoundingClientRect().width, head: [...document.querySelectorAll('.top > button, .top > .lang')].every(b => b.getBoundingClientRect().top < 40), hscroll: document.documentElement.scrollWidth > innerWidth })`);
+    check(both.app === 560 && both.head && !both.hscroll, '1280 px: oba panely naraz, tlačidlá ostanú v prvom riadku', JSON.stringify(both));
+    await shot(cdp, '12-oba-panely', { width: 1280, height: 900 });
+    await cdp.eval(`document.getElementById('histClose').click(); document.getElementById('filesClose').click()`);
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await sleep(300);
+    const mob = await cdp.eval(`({ oneRow: ['#histBtn', '.proj', '#term', '#lang', '#new', '#thm', '#filesBtn'].every((q) => document.querySelector(q).getBoundingClientRect().top < 30), path: Math.round(document.getElementById('path').getBoundingClientRect().width) })`);
+    check(mob.oneRow && mob.path >= 50, '390 px: horný panel s novým tlačidlom v jednom riadku', JSON.stringify(mob));
+    await cdp.eval(`document.getElementById('filesBtn').click()`);
+    await sleep(600);
+    check(await cdp.eval(`getComputedStyle(${P}).position === 'fixed' && !document.getElementById('shade2').hidden && document.documentElement.scrollWidth <= innerWidth`), '390 px: panel Projekt prekryje chat');
+    await shot(cdp, '12-panel-mobil', { width: 390, height: 844 });
+    await cdp.eval(`document.getElementById('filesClose').click()`);
+
     check(cdp.problems.length === 0, 'žiadne chyby v konzole', cdp.problems.join(' | '));
   } finally {
     chrome.kill();

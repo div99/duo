@@ -144,6 +144,36 @@ textarea:focus-visible{outline:none}
 .thm svg{display:block}
 .raw{font-size:12px;color:var(--mute);margin-top:6px}
 
+/* Panel Projekt: strom súborov a zmeny */
+.app{flex:1 1 0;container:app / inline-size}
+.files{width:420px;flex:none;display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line);background:var(--side)}
+.files[hidden],.shade2[hidden],.split[hidden]{display:none}
+.hh .fname{font-size:13px;color:var(--mute);margin:0 auto 0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hh .thm{margin-left:8px}
+.tree{flex:1 1 55%;min-height:0;overflow:auto;padding:8px}
+.tr{display:flex;align-items:center;gap:6px;width:100%;border:0;background:none;text-align:left;padding:3px 8px;min-height:28px;font-size:13px;border-radius:6px;white-space:nowrap}
+.tr:hover{background:var(--bub)}
+.tr.dim{color:var(--mute)}
+.tr.on{background:var(--bg);box-shadow:inset 0 0 0 1px var(--line);font-weight:600}
+.tr .n{flex:1;overflow:hidden;text-overflow:ellipsis}
+.tr .ar{width:10px;flex:none;color:var(--mute);font-size:9px}
+.tr .dot{width:6px;height:6px;border-radius:50%;background:var(--cx);flex:none;margin-right:6px}
+.badge{flex:none;width:18px;height:18px;border-radius:5px;display:grid;place-items:center;font:600 11px "Geist Mono",ui-monospace,Menlo,monospace;background:var(--bub);color:var(--mute)}
+.badge.A{background:var(--okb);color:var(--ok)}.badge.D{background:var(--nob);color:var(--no)}
+.split{flex:1 1 45%;min-height:0;display:flex;flex-direction:column;border-top:1px solid var(--line);padding:8px}
+.dname{display:flex;gap:8px;align-items:baseline;font:600 12px "Geist Mono",ui-monospace,Menlo,monospace;padding:2px 4px 6px}
+.dname .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-right:auto}
+.dcode{flex:1;min-height:0;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:10px;font:11.5px/1.7 "Geist Mono",ui-monospace,Menlo,monospace}
+.dl{display:flex;white-space:pre;width:max-content;min-width:100%;padding-right:8px}
+.dl i{font-style:normal;color:var(--mute);opacity:.7;width:44px;flex:none;text-align:right;padding-right:10px;user-select:none}
+.dl.p{background:var(--okb)}.dl.m{background:var(--nob)}.dl.h{background:var(--bub);color:var(--mute)}
+.shade2{position:fixed;inset:0;z-index:9;background:rgba(0,0,0,.35)}
+@media(min-width:1101px){.shade2{display:none}}
+@media(max-width:1100px){.files{position:fixed;top:0;bottom:0;right:0;z-index:10;width:min(420px,92vw);box-shadow:0 0 32px rgba(0,0,0,.2)}}
+/* Hlavička sa prispôsobí šírke chatu (aj keď sú otvorené panely). */
+@container app (max-width:1000px){.top .steps{order:3;flex-basis:100%}.top .proj{flex:1 1 0;max-width:none}.top .health .hp:not(.bad){display:none}}
+@container app (max-width:640px){.tmark span,.proj>span{display:none}.top{gap:8px}}
+
 /* História chatov */
 .thm[hidden]{display:none}
 .thm[aria-expanded=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
@@ -174,7 +204,7 @@ textarea:focus-visible{outline:none}
 /* Doplnky aplikácie */
 .steps:empty{display:none}
 /* Počas postupu na užšom okne ustúpia verzie nástrojov fázam (chýbajúci nástroj ostane viditeľný). */
-@media(min-width:601px) and (max-width:1440px){.top:has(.st) .hp:not(.bad){display:none}}
+@media(min-width:601px) and (max-width:1520px){.top:has(.st) .hp:not(.bad){display:none}}
 .proj{display:flex;align-items:center;gap:4px;max-width:34%;flex:0 1 auto}
 .health{flex:none}
 .proj>span{margin-right:3px}
@@ -238,6 +268,7 @@ textarea:focus-visible{outline:none}
   <div class="lang" id="lang" role="group"><button type="button" data-l="sk" lang="sk">SK</button><button type="button" data-l="en" lang="en">EN</button></div>
   <button class="thm" id="new" type="button"><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>
   <button class="thm" id="thm" type="button"></button>
+  <button class="thm" id="filesBtn" type="button" aria-controls="files" aria-expanded="false" hidden><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.5"/></svg></button>
 </header>
 <main class="thread" id="thread" aria-live="polite"><div class="col" id="col"></div></main>
 <footer class="comp">
@@ -257,6 +288,12 @@ textarea:focus-visible{outline:none}
   </div>
 </footer>
 </div>
+<div class="shade2" id="shade2" hidden></div>
+<aside class="files" id="files" hidden>
+  <div class="hh"><b id="filesTitle">Projekt</b><span class="fname" id="filesName"></span><button class="thm" id="filesReload" type="button"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.4 8a5.4 5.4 0 1 1-1.7-3.9M13.5 2v2.7h-2.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="thm" id="filesClose" type="button"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
+  <div class="tree" id="tree"></div>
+  <div class="split" id="split" hidden><div class="dname" id="dname"></div><div class="dcode" id="dcode"></div></div>
+</aside>
 <script>
 'use strict';
 {
@@ -272,7 +309,7 @@ const I18N = {
     project: 'Projekt', projectFolder: 'Priečinok projektu',
     pathTitle: (p) => `${p} – kliknutím vyberieš iný priečinok (pravým klikom napíšeš cestu)`,
     steps: ['Návrh', 'Posúdenie', 'Diskusia', 'Implementácia', 'Review', 'Opravy'], stepsAria: 'Fázy', healthAria: 'Stav nástrojov', langAria: 'Jazyk',
-    newChat: 'Nový chat', history: 'História', terminal: 'Otvoriť Terminál v priečinku projektu', close: 'Zavrieť', today: 'Dnes', yesterday: 'Včera', older: 'Staršie', noChats: 'Zatiaľ žiadne chaty.',
+    newChat: 'Nový chat', history: 'História', files: 'Súbory a zmeny', reload: 'Obnoviť', noChanges: 'Žiadne nekomitnuté zmeny.', unchanged: 'Súbor nemá zmeny.', binary: 'Binárny súbor – diff sa nezobrazuje.', tooBig: 'Súbor je príliš veľký.', cut: 'Skrátené.', noGit: 'Priečinok nie je v gite, preto sa zmeny nezobrazujú.', emptyDir: 'Priečinok je prázdny.', terminal: 'Otvoriť Terminál v priečinku projektu', close: 'Zavrieť', today: 'Dnes', yesterday: 'Včera', older: 'Staršie', noChats: 'Zatiaľ žiadne chaty.',
     waiting: 'čaká na rozhodnutie', untitled: 'Chat bez názvu', del: 'Zmazať',
     delConfirm: (t) => `Zmazať chat „${t}“? Správy aj obrázky sa natrvalo odstránia.`,
     busyConfirm: 'Agent ešte pracuje. Ak z chatu odídeš, zastaví sa. Pokračovať?',
@@ -319,7 +356,7 @@ const I18N = {
     project: 'Project', projectFolder: 'Project folder',
     pathTitle: (p) => `${p} – click to choose another folder (right-click to type a path)`,
     steps: ['Proposal', 'Review', 'Discussion', 'Implementation', 'Code review', 'Fixes'], stepsAria: 'Steps', healthAria: 'Tool status', langAria: 'Language',
-    newChat: 'New chat', history: 'History', terminal: 'Open Terminal in the project folder', close: 'Close', today: 'Today', yesterday: 'Yesterday', older: 'Older', noChats: 'No chats yet.',
+    newChat: 'New chat', history: 'History', files: 'Files and changes', reload: 'Refresh', noChanges: 'No uncommitted changes.', unchanged: 'This file has no changes.', binary: 'Binary file – no diff shown.', tooBig: 'The file is too large.', cut: 'Truncated.', noGit: 'This folder is not in git, so changes are not shown.', emptyDir: 'The folder is empty.', terminal: 'Open Terminal in the project folder', close: 'Close', today: 'Today', yesterday: 'Yesterday', older: 'Older', noChats: 'No chats yet.',
     waiting: 'waiting for decision', untitled: 'Untitled chat', del: 'Delete',
     delConfirm: (t) => `Delete the chat "${t}"? Its messages and images will be permanently removed.`,
     busyConfirm: 'An agent is still working. Leaving this chat will stop it. Continue?',
@@ -897,7 +934,7 @@ function toggleHist(open) {
   showHist(open);
   if (!narrow.matches) { try { localStorage.setItem('duo.hist', open ? '1' : '0'); } catch {} }
 }
-$('histBtn').addEventListener('click', () => toggleHist($('hist').hidden));
+$('histBtn').addEventListener('click', () => { if ($('hist').hidden && narrow.matches) showFiles(false); toggleHist($('hist').hidden); });
 for (const id of ['histClose', 'shade']) $(id).addEventListener('click', () => { toggleHist(false); $('histBtn').focus(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('hist').hidden && (narrow.matches || $('hist').contains(document.activeElement))) { toggleHist(false); $('histBtn').focus(); } });
 $('hlist').addEventListener('click', async (e) => {
@@ -918,6 +955,171 @@ $('hlist').addEventListener('click', async (e) => {
   }
   if (narrow.matches) showHist(false);
   ta.focus({ preventScroll: true });
+});
+
+// ---------- panel Projekt: strom súborov a zmeny ----------
+const F = { project: null, data: null, error: '', dirs: new Map(), open: new Map(), sel: null, picked: false, diff: null, seq: 0, timer: 0 };
+const filesNarrow = matchMedia('(max-width: 1100px)');
+const filesOpen = () => !$('files').hidden;
+async function getJson(url) {
+  try {
+    const r = await fetch(url);
+    const j = await r.json();
+    return r.ok ? j : { error: apiErr(j.error || String(r.status)) };
+  } catch { return { error: apiErr('noServer') }; }
+}
+
+async function loadFiles() {
+  if (!filesOpen()) return;
+  const seq = ++F.seq;
+  if (F.project !== S.project) Object.assign(F, { project: S.project, data: null, error: '', dirs: new Map(), open: new Map(), sel: null, picked: false, diff: null });
+  renderFiles();
+  const data = await getJson('/api/files');
+  if (seq !== F.seq) return;
+  F.error = data.error || '';
+  F.data = data.error ? null : data;
+  if (F.data && !F.data.git) {
+    // Mimo gitu sa obsah priečinkov načíta až po otvorení.
+    for (const [dir, open] of F.open) {
+      if (!open) continue;
+      const sub = await getJson('/api/files?dir=' + encodeURIComponent(dir));
+      if (seq !== F.seq) return;
+      F.dirs.set(dir, sub.files || []);
+    }
+  }
+  const changed = (F.data && F.data.files.filter((f) => f.status)) || [];
+  // Bez vlastného výberu sa ukáže prvá zmena.
+  if (!F.picked || !F.data || !F.data.files.some((f) => f.path === F.sel)) { F.picked = false; F.sel = changed.length ? changed[0].path : null; }
+  renderFiles();
+  await loadDiff(seq);
+}
+// Po skončení agenta (alebo viacerých naraz) stačí jedno obnovenie.
+function refreshFiles() { clearTimeout(F.timer); F.timer = setTimeout(loadFiles, 250); }
+
+async function loadDiff(seq = F.seq) {
+  const path = F.sel;
+  const f = F.data && F.data.files.find((x) => x.path === path);
+  if (!f || !f.status) { F.diff = null; renderDiff(); return; }
+  const d = await getJson('/api/diff?path=' + encodeURIComponent(path));
+  if (seq !== F.seq || path !== F.sel) return;
+  F.diff = d;
+  renderDiff();
+}
+
+function treeNodes() {
+  const root = { dirs: new Map(), files: [] };
+  if (!F.data) return root;
+  if (F.data.git) {
+    for (const f of F.data.files) {
+      const parts = f.path.split('/');
+      let node = root;
+      for (let i = 0; i < parts.length - 1; i++) {
+        if (!node.dirs.has(parts[i])) node.dirs.set(parts[i], { path: parts.slice(0, i + 1).join('/'), dirs: new Map(), files: [], changed: false });
+        node = node.dirs.get(parts[i]);
+        if (f.status) node.changed = true;
+      }
+      node.files.push({ name: parts[parts.length - 1], ...f });
+    }
+  } else {
+    const fill = (node, list) => {
+      for (const f of list) {
+        const name = f.path.split('/').pop();
+        if (!f.dir) { node.files.push({ name, ...f }); continue; }
+        const sub = { path: f.path, dirs: new Map(), files: [], changed: false };
+        node.dirs.set(name, sub);
+        if (F.dirs.has(f.path)) fill(sub, F.dirs.get(f.path));
+      }
+    };
+    fill(root, F.data.files);
+  }
+  return root;
+}
+
+function renderFiles() {
+  $('filesName').textContent = String(S.project || '').split('/').filter(Boolean).pop() || S.projectLabel;
+  $('filesName').title = S.projectLabel;
+  const byName = (a, b) => a.localeCompare(b);
+  const walk = (node, depth) => {
+    let h = '';
+    const pad = (d) => `style="padding-left:${8 + d * 16}px"`;
+    for (const name of [...node.dirs.keys()].sort(byName)) {
+      const d = node.dirs.get(name);
+      const open = F.open.has(d.path) ? F.open.get(d.path) : d.changed;
+      h += `<button type="button" class="tr${F.data.git && !d.changed ? ' dim' : ''}" data-dir="${esc(d.path)}" aria-expanded="${open}" ${pad(depth)}><span class="ar" aria-hidden="true">${open ? '▼' : '▶'}</span><span class="n">${esc(name)}/</span>${d.changed ? '<span class="dot"></span>' : ''}</button>`;
+      if (open) h += walk(d, depth + 1);
+    }
+    for (const f of node.files.sort((a, b) => byName(a.name, b.name))) {
+      h += `<button type="button" class="tr${f.path === F.sel ? ' on' : ''}${F.data.git && !f.status ? ' dim' : ''}" data-file="${esc(f.path)}" ${pad(depth)}><span class="ar"></span><span class="n">${esc(f.name)}</span>${f.status ? `<span class="badge ${f.status}">${f.status}</span>` : ''}</button>`;
+    }
+    return h;
+  };
+  let h = '';
+  if (F.error) h = `<div class="hnone">${esc(F.error)}</div>`;
+  else if (F.data) {
+    const d = F.data;
+    if (!d.git) h += `<div class="hnone">${esc(T().noGit)}</div>`;
+    else if (!d.files.some((f) => f.status)) h += `<div class="hnone">${esc(T().noChanges)}</div>`;
+    h += d.files.length ? walk(treeNodes(), 0) : `<div class="hnone">${esc(T().emptyDir)}</div>`;
+    if (d.truncated) h += `<div class="hnone">${esc(T().cut)}</div>`;
+  }
+  const tree = $('tree');
+  if (tree._h !== h) { const top = tree.scrollTop; tree.innerHTML = h; tree._h = h; tree.scrollTop = top; }
+  renderDiff();
+}
+
+function renderDiff() {
+  const f = F.data && F.data.git && F.data.files.find((x) => x.path === F.sel);
+  $('split').hidden = !f;
+  if (!f) return;
+  const d = f.status && F.diff && F.diff.path === f.path ? F.diff : null;
+  $('dname').innerHTML = `<span class="n" title="${esc(f.path)}">${esc(f.path)}</span>${f.status ? `<span class="add">+${f.add}</span><span class="del">-${f.del}</span>` : ''}`;
+  const note = (t) => `<div class="hnone">${esc(t)}</div>`;
+  let h = '';
+  if (!f.status) h = note(T().unchanged);
+  else if (F.diff && F.diff.error) h = note(F.diff.error);
+  else if (d && d.binary) h = note(T().binary);
+  else if (d && d.big) h = note(T().tooBig);
+  else if (d) {
+    const cls = { '+': ' p', '-': ' m', '@': ' h', ' ': '' };
+    h = d.rows.map(([k, n, t]) => `<div class="dl${cls[k]}"><i>${n}</i>${k === '@' ? '' : k + ' '}${esc(t)}</div>`).join('') + (d.truncated ? note(T().cut) : '');
+  }
+  const box = $('dcode');
+  const key = f.path + '\n' + h;
+  if (box._h === key) return;
+  const same = box._p === f.path, top = box.scrollTop;
+  box.innerHTML = h; box._h = key; box._p = f.path;
+  box.scrollTop = same ? top : 0;
+}
+
+function showFiles(open) {
+  $('files').hidden = !open;
+  $('shade2').hidden = !open;
+  $('filesBtn').setAttribute('aria-expanded', String(open));
+  if (open) loadFiles();
+}
+function toggleFiles(open) {
+  if (open && narrow.matches) showHist(false);
+  showFiles(open);
+  if (!filesNarrow.matches) { try { localStorage.setItem('duo.files', open ? '1' : '0'); } catch {} }
+}
+$('filesBtn').addEventListener('click', () => toggleFiles(!filesOpen()));
+for (const id of ['filesClose', 'shade2']) $(id).addEventListener('click', () => { toggleFiles(false); $('filesBtn').focus(); });
+$('filesReload').addEventListener('click', loadFiles);
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && filesOpen() && (filesNarrow.matches || $('files').contains(document.activeElement))) { toggleFiles(false); $('filesBtn').focus(); } });
+$('tree').addEventListener('click', async (e) => {
+  const b = e.target.closest('.tr');
+  if (!b || !F.data) return;
+  const { dir, file } = b.dataset;
+  if (dir !== undefined) {
+    const open = b.getAttribute('aria-expanded') !== 'true';
+    F.open.set(dir, open);
+    if (open && !F.data.git) { const sub = await getJson('/api/files?dir=' + encodeURIComponent(dir)); F.dirs.set(dir, sub.files || []); }
+  } else { F.sel = file; F.picked = true; F.diff = null; }
+  renderFiles();
+  // Pri ovládaní klávesnicou vráti po prekreslení fokus na rovnaký riadok.
+  const again = !e.detail && [...$('tree').querySelectorAll('.tr')].find((x) => x.dataset.dir === dir && x.dataset.file === file);
+  if (again) again.focus({ preventScroll: true });
+  if (file !== undefined) await loadDiff();
 });
 
 // ---------- pole na písanie ----------
@@ -982,12 +1184,13 @@ function connect() {
       applyStatic();
       S.chats = ev.chats || null; S.chat = ev.chat || '';
       renderProject(); renderSteps(ev.wf); renderIcons(); renderAll(ev.messages); renderHist();
+      $('filesBtn').hidden = !S.chats; refreshFiles();
     } else if (ev.t === 'lang') { if (ev.lang !== LANG) { LANG = ev.lang; relabel(); } }
     else if (ev.t === 'msg') upsert(ev.m);
     else if (ev.t === 'wf') renderSteps(ev.wf);
     else if (ev.t === 'chats') { S.chats = ev.chats; S.chat = ev.chat; renderHist(); }
-    else if (ev.t === 'busy') { S.busy = ev.busy; renderIcons(); refreshReviewButtons(); }
-    else if (ev.t === 'project') { S.project = ev.project; S.projectLabel = ev.projectLabel; renderProject(); }
+    else if (ev.t === 'busy') { S.busy = ev.busy; renderIcons(); refreshReviewButtons(); refreshFiles(); }
+    else if (ev.t === 'project') { S.project = ev.project; S.projectLabel = ev.projectLabel; renderProject(); refreshFiles(); }
     else if (ev.t === 'icons') { S.icons = ev.icons; renderIcons(); for (const [id, m] of S.msgs) { const el = els.get(id); if (el && (m.kind === 'agent' || m.kind === 'card')) { const n = build(m); el.replaceWith(n); els.set(id, n); } } }
   };
 }
@@ -1035,6 +1238,8 @@ function applyStatic() {
   $('histTitle').textContent = t.history;
   $('histClose').setAttribute('aria-label', t.close);
   $('histClose').title = t.close;
+  $('filesTitle').textContent = t.project;
+  for (const [id, label] of [['filesBtn', t.files], ['filesReload', t.reload], ['filesClose', t.close]]) { $(id).setAttribute('aria-label', label); $(id).title = label; }
   $('taLbl').textContent = t.message;
   ta.placeholder = t.placeholder;
   sendBtn.setAttribute('aria-label', t.send);
@@ -1048,6 +1253,7 @@ function relabel() {
   renderIcons();
   renderSteps(S.wf);
   renderHist();
+  if (filesOpen()) renderFiles();
   const top = thread.scrollTop;
   renderAll([...S.msgs.values()]);
   thread.scrollTop = top;
@@ -1064,6 +1270,7 @@ applyStatic();
 renderIcons();
 renderIntro();
 try { if (!narrow.matches && localStorage.getItem('duo.hist') === '1') showHist(true); } catch {}
+try { if (!filesNarrow.matches && localStorage.getItem('duo.files') === '1') showFiles(true); } catch {}
 grow();
 loadHealth();
 connect();

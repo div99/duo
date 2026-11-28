@@ -1228,6 +1228,119 @@ function fail(e) {
 }
 
 // ---------------------------------------------------------------------------
+// Panel Projekt: strom súborov a nekomitnuté zmeny. Iba čítanie.
+
+const MAX_FILES = 5000;
+const MAX_DIFF_ROWS = 2000;
+const MAX_FILE_BYTES = 1e6;
+
+// Konfigurácia repozitára nesmie pri čítaní spúšťať príkazy ani zapisovať do indexu.
+function gitRead(args) {
+  return new Promise((r) => execFile('git', ['--literal-pathspecs', '-c', 'core.fsmonitor=false', ...args], { cwd: state.project, env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0' }, maxBuffer: 16e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
+}
+const zList = (out) => String(out || '').split('\0').filter(Boolean);
+const DIFF_FLAGS = ['--relative', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color'];
+
+// Obyčajný súbor v projekte, ktorý nie je binárny ani príliš veľký.
+function readText(rel) {
+  try {
+    const p = path.join(state.project, rel);
+    const st = fs.lstatSync(p);
+    if (st.isSymbolicLink()) return { text: fs.readlinkSync(p) };
+    if (!st.isFile()) return {};
+    if (st.size > MAX_FILE_BYTES) return { big: true };
+    const buf = fs.readFileSync(p);
+    return buf.includes(0) ? { binary: true } : { text: buf.toString('utf8') };
+  } catch { return {}; }
+}
+const textLines = (t) => (t ? t.replace(/\n$/, '').split('\n') : []);
+
+// { path → { status: 'M'|'A'|'D', add, del } }
+async function gitChanges() {
+  const map = new Map();
+  const head = await gitRead(['rev-parse', '--verify', '-q', 'HEAD']);
+  if (head !== null) {
+    const names = zList(await gitRead(['diff', ...DIFF_FLAGS, '--name-status', '-z', 'HEAD']));
+    for (let i = 0; i + 1 < names.length; i += 2) map.set(names[i + 1], { status: names[i] === 'A' || names[i] === 'D' ? names[i] : 'M', add: 0, del: 0 });
+    for (const row of zList(await gitRead(['diff', ...DIFF_FLAGS, '--numstat', '-z', 'HEAD']))) {
+      const m = row.match(/^(\d+|-)\t(\d+|-)\t([\s\S]+)$/);
+      if (m && map.has(m[3])) Object.assign(map.get(m[3]), { add: Number(m[1]) || 0, del: Number(m[2]) || 0 });
+    }
+  }
+  // Nové súbory (a v repozitári bez komitu všetky).
+  const fresh = zList(await gitRead(['ls-files', '-z', '--others', ...(head === null ? ['--cached'] : []), '--exclude-standard']));
+  fresh.slice(0, MAX_FILES).forEach((f, i) => map.set(f, { status: 'A', add: i < 300 ? textLines(readText(f).text).length : 0, del: 0 }));
+  return map;
+}
+
+// Cesta z požiadavky musí ostať v priečinku projektu.
+function insideProject(rel) {
+  const abs = path.resolve(state.project, rel);
+  if (abs === state.project) return abs;
+  return abs.startsWith(state.project.replace(/\/$/, '') + path.sep) ? abs : null;
+}
+
+// V gite celý zoznam súborov (bez ignorovaných), inak iba obsah jedného priečinka.
+async function listFiles(dir) {
+  const project = state.project;
+  if (!fs.existsSync(project)) return { error: 'folderMissing' };
+  const tracked = await gitRead(['ls-files', '-z', '--cached', '--others', '--exclude-standard']);
+  if (tracked !== null) {
+    const changes = await gitChanges();
+    const all = [...new Set([...zList(tracked), ...changes.keys()])];
+    if (all.length) {
+      // Zmenené súbory sa pri skracovaní nesmú stratiť.
+      all.sort((a, b) => changes.has(b) - changes.has(a) || (a < b ? -1 : 1));
+      return { project, git: true, truncated: all.length > MAX_FILES, files: all.slice(0, MAX_FILES).map((p) => ({ path: p, ...changes.get(p) })) };
+    }
+  }
+  const abs = insideProject(dir);
+  if (!abs) return { error: 'invalidChoice' };
+  let entries = [];
+  try {
+    // Odkaz na priečinok mimo projektu sa neotvára.
+    const real = fs.realpathSync(abs), root = fs.realpathSync(project);
+    if (real !== root && !real.startsWith(root.replace(/\/$/, '') + path.sep)) return { error: 'invalidChoice' };
+    entries = fs.readdirSync(abs, { withFileTypes: true });
+  } catch { /* nečitateľný priečinok */ }
+  const files = entries
+    .filter((e) => e.name !== '.git' && e.name !== '.DS_Store')
+    .slice(0, MAX_FILES)
+    .map((e) => ({ path: dir ? dir + '/' + e.name : e.name, dir: e.isDirectory() || undefined }));
+  return { project, git: false, dir, truncated: entries.length > MAX_FILES, files };
+}
+
+// Riadky diffu: [druh ('@', '+', '-', ' '), číslo riadka, text].
+async function fileDiff(rel) {
+  if (!rel || !insideProject(rel)) return { error: 'invalidChoice' };
+  const change = (await gitChanges()).get(rel);
+  if (!change) return { error: 'invalidChoice' };
+  const rows = [];
+  const out = { path: rel, ...change, rows };
+  const untracked = zList(await gitRead(['ls-files', '-z', '--others', '--exclude-standard', '--', rel])).includes(rel);
+  const patchText = untracked ? null : await gitRead(['diff', ...DIFF_FLAGS, 'HEAD', '--', rel]);
+  if (patchText === null) {
+    const f = readText(rel);
+    if (f.binary || f.big) return { ...out, binary: !!f.binary, big: !!f.big };
+    textLines(f.text).forEach((t, i) => rows.push(['+', i + 1, t]));
+  } else {
+    if (/^Binary files /m.test(patchText)) return { ...out, binary: true };
+    let a = 0, b = 0, inHunk = false;
+    for (const line of textLines(patchText)) {
+      const h = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/);
+      if (h) { a = Number(h[1]); b = Number(h[2]); inHunk = true; rows.push(['@', '', line]); continue; }
+      if (!inHunk || line.startsWith('\\')) continue;
+      const k = line[0], t = line.slice(1);
+      if (k === '+') rows.push(['+', b++, t]);
+      else if (k === '-') rows.push(['-', a++, t]);
+      else { rows.push([' ', b++, t]); a++; }
+    }
+  }
+  if (rows.length > MAX_DIFF_ROWS) { rows.length = MAX_DIFF_ROWS; out.truncated = true; }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Verzie CLI
 
 function version(agent) {
@@ -1345,6 +1458,10 @@ async function handler(req, res) {
       return send(res, 200, { claude: cl, codex: cx });
     }
     if (req.method === 'GET' && p === '/api/state') return send(res, 200, snapshot());
+    if (req.method === 'GET' && (p === '/api/files' || p === '/api/diff')) {
+      const r = p === '/api/files' ? await listFiles(url.searchParams.get('dir') || '') : await fileDiff(url.searchParams.get('path') || '');
+      return send(res, r.error ? 400 : 200, r);
+    }
     if (req.method === 'GET' && p === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.write(`retry: 1500\ndata: ${JSON.stringify(snapshot())}\n\n`);
