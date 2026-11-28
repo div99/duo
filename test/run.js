@@ -773,6 +773,24 @@ async function setProject() {
     eq(s.messages.filter((m) => m.key === 'done').pop().params.review, 'done', 'skontrolované');
   });
 
+  await test('Hľadanie v histórii: text správ, bez diakritiky; výzva na opravy začína jazykom', async () => {
+    ctrl({ scenario: 'agree' });
+    await post('/api/new');
+    await msg('Žltučký kôň HLADANE1', ['cl']);
+    const first = (await waitFor(done(1), 8000, 'odpoveď')).chat;
+    await post('/api/new');
+    await msg('Iná vec.', ['cl']);
+    const second = (await waitFor(done(1), 8000, 'odpoveď')).chat;
+    const find = async (q) => (await req('GET', '/api/search?q=' + encodeURIComponent(q))).json.ids;
+    eq(await find('zltucky kon hladane1'), [first], 'bez diakritiky, v uloženom chate');
+    eq(await find('Iná vec'), [second], 'v otvorenom chate');
+    eq([await find('toto-nikde-nie-je'), await find('')], [[], []], 'nič');
+    assert((await find('návrh')).includes(second), 'aj v odpovedi agenta');
+    eq((await req('GET', '/api/search?q=a', null, { Origin: 'http://example.com' })).status, 403, 'cudzí pôvod');
+    const fixes = calls().filter((c) => c.role === 'fix').map((c) => c.prompt);
+    assert(fixes.length && fixes.every((p) => /^(Celú odpoveď píš po slovensky|Write the whole answer in English)/.test(p)), 'jazyk na začiatku výzvy na opravy');
+  });
+
   await test('Bez zmeny súborov sa kontrola nespustí; odpoveď spustí úlohu znova', async () => {
     ctrl({ scenario: 'nochange' });
     let s = await toImplement('nic1');

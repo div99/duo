@@ -56,7 +56,7 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 - **Zastaviť** sa dá kedykoľvek. Správa počas automatického kroku ho tiež zastaví. Zastavenú úlohu dokončíš tlačidlom **Pokračovať**, novú začneš cez **+**.
 - **Tichý agent:** ak sa 10 minút neozve, vyberieš, či počkať, alebo ho zastaviť.
 - **Vrátiť zmeny** funguje v gite, kým ich nekomitneš a kým sa súbory odvtedy nezmenili. Súbory, ktoré git ignoruje, sa nezálohujú.
-- **História:** tlačidlo **+** začne nový chat a starý ostane uložený. Nájdeš ho pod hodinami vľavo hore, kde ho môžeš aj zmazať.
+- **História:** tlačidlo **+** začne nový chat a starý ostane uložený. Nájdeš ho pod hodinami vľavo hore, kde ho môžeš vyhľadať podľa textu správ aj zmazať.
 - **Každý chat patrí k jednému projektu.** Keď projekt zmeníš, začne sa nový chat.
 - **Upozornenia:** keď agent skončí alebo čaká na teba a DUO nemáš pred sebou, macOS ťa upozorní.
 - **Model a spotreba:** pri každej odpovedi vidíš, ktorý model ju napísal a koľko tokenov stála.

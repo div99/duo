@@ -554,7 +554,8 @@ ${blockRule('triage')}`,
     const byId = Object.fromEntries(w.findings.map((f) => [f.id, f]));
     const fixes = w.triage.filter((t) => t.decision === 'fix').map((t) => `- ${t.id}: ${byId[t.id] ? (byId[t.id].title ? byId[t.id].title + ' – ' : '') + byId[t.id].text : t.reason}`);
     const answers = w.triage.filter((t) => t.decision === 'ask').map((t) => `- ${t.id}: otázka „${t.question || t.reason}“ – odpoveď používateľa: ${t.answer || '(bez odpovede)'}`);
-    return `Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Teraz máš povolenie upravovať súbory v priečinku projektu.
+    return `Celú odpoveď píš po slovensky, aj priebežné vety.
+Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Teraz máš povolenie upravovať súbory v priečinku projektu.
 ${retry ? '\nTento krok už raz bežal a nedokončil sa. Časť opráv už môže byť v súboroch – skontroluj ich a dokonči.\n' : ''}${fixes.length ? `\nOprav tieto nálezy:\n${fixes.join('\n')}\n` : ''}${answers.length ? `\nPoužívateľ odpovedal na tvoje otázky. Postupuj podľa odpovedí:\n${answers.join('\n')}\n` : ''}
 ${notesBlock(w, false)}Nálezy, ktoré si preskočil, neopravuj. Nerob nič navyše.
 Ak bez odpovede používateľa nevieš prácu dokončiť, nehádaj: opýtaj sa.
@@ -674,7 +675,8 @@ ${blockRuleEn('triage')}`,
     const byId = Object.fromEntries(w.findings.map((f) => [f.id, f]));
     const fixes = w.triage.filter((t) => t.decision === 'fix').map((t) => `- ${t.id}: ${byId[t.id] ? (byId[t.id].title ? byId[t.id].title + ' – ' : '') + byId[t.id].text : t.reason}`);
     const answers = w.triage.filter((t) => t.decision === 'ask').map((t) => `- ${t.id}: question "${t.question || t.reason}" – user's answer: ${t.answer || '(no answer)'}`);
-    return `You are in the DUO app in the role IMPLEMENTER. You now have permission to edit files in the project folder.
+    return `Write the whole answer in English, including progress sentences.
+You are in the DUO app in the role IMPLEMENTER. You now have permission to edit files in the project folder.
 ${retry ? '\nThis step already ran once and did not finish. Some fixes may already be in the files – check them and finish.\n' : ''}${fixes.length ? `\nFix these findings:\n${fixes.join('\n')}\n` : ''}${answers.length ? `\nThe user answered your questions. Follow the answers:\n${answers.join('\n')}\n` : ''}
 ${notesBlock(w, true)}Do not fix the findings you skipped. Do nothing extra.
 If you cannot finish without an answer from the user, do not guess: ask.
@@ -1939,6 +1941,19 @@ async function openChat(id) {
   return switchChat(chat);
 }
 
+// Hľadanie bez ohľadu na veľkosť písmen a diakritiku.
+const plain = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+// Čísla chatov, ktoré majú hľadaný text v správach používateľa alebo agentov.
+function searchChats(query) {
+  const q = plain(query).trim();
+  const ids = new Set(chats.keys());
+  if (state.messages.length) ids.add(state.id);
+  return [...ids].filter((id) => {
+    const c = id === state.id ? state : readChat(id);
+    return !!c && c.messages.some((m) => (m.kind === 'user' || m.kind === 'agent') && plain(m.text).includes(q));
+  });
+}
+
 // Zmaže chat z histórie aj s jeho obrázkami.
 async function deleteChat(id) {
   const open = id === state.id && state.messages.length > 0;
@@ -2248,6 +2263,10 @@ async function handler(req, res) {
     if (req.method === 'GET' && (p === '/api/files' || p === '/api/diff')) {
       const r = p === '/api/files' ? await listFiles(url.searchParams.get('dir') || '') : await fileDiff(url.searchParams.get('path') || '');
       return send(res, r.error ? 400 : 200, r);
+    }
+    if (req.method === 'GET' && p === '/api/search') {
+      const q = str(url.searchParams.get('q')).slice(0, 200);
+      return send(res, 200, { ids: q ? searchChats(q) : [] });
     }
     if (req.method === 'GET' && p === '/api/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });

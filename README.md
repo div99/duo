@@ -56,7 +56,7 @@ Whatever you write while a task is in progress reaches the agents in its next st
 - **Stop** works at any time. A message during an automatic step stops it too. **Continue** finishes a stopped task, **+** starts a new one.
 - **Silent agent:** after 10 minutes without activity you choose to wait or to stop it.
 - **Revert changes** works in git, until you commit and while the files have not changed since. Files ignored by git are not backed up.
-- **History:** **+** starts a new chat and keeps the old one. Find it under the clock button at the top left, where you can also delete it.
+- **History:** **+** starts a new chat and keeps the old one. Find it under the clock button at the top left, where you can search the message texts and delete chats.
 - **Every chat belongs to one project.** Changing the project starts a new chat.
 - **Notifications:** when an agent finishes or waits for you and DUO is not in front, macOS notifies you.
 - **Model and usage:** each answer shows which model wrote it and how many tokens it took.

@@ -112,6 +112,38 @@ async function shot(cdp, name, { width, height, dark }) {
   await cdp.send('Page.enable');
   const url = `http://127.0.0.1:${PORT}/`;
 
+  async function actionError(selector, endpoint) {
+    await cdp.eval(`(() => {
+      const original = window.fetch;
+      window.duoActionTest = { calls: 0, restore: () => { window.fetch = original; delete window.duoActionTest; } };
+      window.fetch = (url, ...args) => url === ${JSON.stringify(endpoint)}
+        ? new Promise(resolve => { window.duoActionTest.calls++; window.duoActionTest.resolve = resolve; })
+        : original(url, ...args);
+    })()`);
+    try {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        check(await cdp.eval(`(() => {
+          const b = document.querySelector(${JSON.stringify(selector)}), row = b.closest('.next');
+          b.click(); b.click();
+          return !row.querySelector('.err') && [...row.querySelectorAll('button')].every(b => b.disabled) && window.duoActionTest.calls === ${attempt + 1};
+        })()`), endpoint + ': počas pokusu bez starej chyby a opakovaných kliknutí');
+        await cdp.eval(`(async () => {
+          window.duoActionTest.resolve(new Response(JSON.stringify({ error: 'cannotReview' }), { status: 409 }));
+          await new Promise(resolve => setTimeout(resolve, 0));
+        })()`);
+        check(await cdp.eval(`(() => {
+          const row = document.querySelector(${JSON.stringify(selector)}).closest('.next'), err = row.querySelector('.err');
+          return err?.textContent === 'Túto odpoveď sa nedá posúdiť.' && err.getAttribute('role') === 'alert'
+            && getComputedStyle(err).display !== 'none' && err.getBoundingClientRect().height > 0
+            && err.getBoundingClientRect().top >= Math.max(...[...row.querySelectorAll('button')].map(b => b.getBoundingClientRect().bottom))
+            && [...row.querySelectorAll('button')].every(b => !b.disabled);
+        })()`), endpoint + ': chyba viditeľná pod tlačidlami, ďalší pokus povolený');
+      }
+    } finally {
+      await cdp.eval('window.duoActionTest.restore()');
+    }
+  }
+
   try {
     // Prázdny stav
     await cdp.send('Page.navigate', { url });
@@ -154,8 +186,10 @@ async function shot(cdp, name, { width, height, dark }) {
     check(await cdp.eval(`document.querySelectorAll('.rvbtn').length === 1 && document.querySelector('.rvbtn').textContent.trim() === 'Dať posúdiť Codexu'`), 'pod odpoveďou je tlačidlo „Dať posúdiť Codexu“', await cdp.eval(`[...document.querySelectorAll('.rvbtn')].map(b => b.textContent).join('|')`));
     const rb = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 200, y: 0, width: 880, height: 520, scale: 2 } });
     fs.writeFileSync(path.join(OUT, '00-tlacidlo-posudit.png'), Buffer.from(rb.data, 'base64'));
+    await actionError('.rvbtn', '/api/review');
     await cdp.eval(`document.querySelector('.rvbtn').click()`);
     await waitFor((s) => card(s, 'summary') && idle(s));
+    check(await cdp.eval(`!document.querySelector('.next .err')`), 'posúdenie po chybe úspešne pokračuje bez chyby');
     await sleep(300);
     await shot(cdp, '02-diskusia-desktop-light', { width: 1280, height: 900 });
     await shot(cdp, '02-diskusia-mobil-light', { width: 390, height: 844 });
@@ -314,6 +348,20 @@ async function shot(cdp, name, { width, height, dark }) {
     check(open.w === 300 && open.left === 300 && open.items.length === 2 && open.on === 'Druhý chat' && open.grp === 'Dnes', 'história: otvorený panel so zoznamom', JSON.stringify(open));
     await shot(cdp, '11-historia-otvorena', { width: 1280, height: 900 });
     await shot(cdp, '11-historia-otvorena-dark', { width: 1280, height: 900, dark: true });
+    // Hľadanie v histórii.
+    const search = async (q) => {
+      await cdp.eval(`(() => { const i = document.getElementById('hq'); i.value = ${JSON.stringify(q)}; i.dispatchEvent(new Event('input')); })()`);
+      await sleep(600);
+      return cdp.eval(`({ n: document.querySelectorAll('.hlist .it').length, none: document.querySelector('.hlist .hnone')?.textContent || '' })`);
+    };
+    const all = await cdp.eval(`document.querySelectorAll('.hlist .it').length`);
+    const hit = await search('export faktur');
+    const miss = await search('toto-nikde-nie-je');
+    await shot(cdp, '11-historia-hladanie', { width: 1280, height: 900 });
+    await cdp.eval(`document.getElementById('hq').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    await sleep(300);
+    const cleared = await cdp.eval(`({ n: document.querySelectorAll('.hlist .it').length, q: document.getElementById('hq').value, open: !document.getElementById('hist').hidden })`);
+    check(hit.n >= 1 && miss.n === 0 && miss.none === 'Nič sa nenašlo.' && cleared.n === all && cleared.q === '' && cleared.open, 'história: hľadanie, Esc zmaže text', JSON.stringify({ all, hit, miss, cleared }));
     await cdp.eval(`document.getElementById('thm').click()`);
     await cdp.eval(`document.querySelectorAll('.itx')[1].click()`);
     await sleep(600);
@@ -420,8 +468,10 @@ async function shot(cdp, name, { width, height, dark }) {
     const two = await cdp.eval(`[...document.querySelectorAll('.next button')].map(b => b.textContent.trim()).join('|')`);
     check(/^Implementovať\|Dať posúdiť (Codexu|Claudovi)$/.test(two), 'pod odpoveďou sú dve tlačidlá', two);
     await shot(cdp, '14-dve-tlacidla', { width: 1280, height: 900 });
+    await actionError('.imbtn', '/api/implement');
     await cdp.eval(`document.querySelector('.imbtn').click()`);
     await waitFor((s) => idle(s) && s.messages.some((m) => m.ctype === 'offer'));
+    check(await cdp.eval(`!document.querySelector('.next .err')`), 'implementácia po chybe úspešne pokračuje bez chyby');
     await sleep(500);
     const direct = await cdp.eval(`({ offer: document.querySelector('.offer button')?.textContent.trim(), steps: [...document.querySelectorAll('.st')].map(s => (s.classList.contains('skip') ? '-' : s.classList.contains('done') ? '+' : '?') + s.textContent).join(','), cards: document.querySelectorAll('.card:not(.donecard)').length, buttons: document.querySelectorAll('.next').length })`);
     check(/^Skontrolovať (Codexom|Claudom)$/.test(direct.offer) && direct.steps === '+Návrh,-Posúdenie,-Diskusia,+Implementácia,-Review,-Opravy' && direct.cards === 0 && direct.buttons === 0, 'implementovať bez posúdenia, ponuka kontroly', JSON.stringify(direct));
@@ -524,6 +574,16 @@ async function shot(cdp, name, { width, height, dark }) {
       check(n === count, `tlačidlá pod odpoveďou: ${kind}`, String(n));
     }
     check(await cdp.eval(`!document.querySelector('.txt').textContent.includes('kind')`), 'blok s druhom sa nezobrazuje');
+
+    // Dlhá cesta projektu neprekryje slovo „Projekt“.
+    const long = path.join(TMP, 'projekty', 'velmi-dlhy-nazov-priecinka-projektu', 'este-dlhsi-nazov-podpriecinka-aplikacie');
+    fs.mkdirSync(long, { recursive: true });
+    await req('POST', '/api/project', { path: long });
+    await sleep(600);
+    const head = await cdp.eval(`(() => { const s = document.getElementById('projLbl'), p = document.getElementById('path'); return { cut: p.scrollWidth > p.clientWidth, labelFits: s.getBoundingClientRect().width >= s.scrollWidth - 0.5, apart: s.getBoundingClientRect().right <= p.getBoundingClientRect().left + 0.5 }; })()`);
+    check(head.cut && head.labelFits && head.apart, 'dlhá cesta neprekryje slovo „Projekt“', JSON.stringify(head));
+    await shot(cdp, '20-dlha-cesta', { width: 1280, height: 900 });
+    await req('POST', '/api/project', { path: PROJ });
 
     // Zoznam s nerovnomerným odsadením sa zobrazí celý.
     ctrl({ scenario: 'agree', say: '  - prvy\n- druhy\n- treti' });
