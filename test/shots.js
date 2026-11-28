@@ -93,6 +93,8 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.send('Page.enable');
     await cdp.send('Page.navigate', { url: `http://127.0.0.1:${PORT}/` });
     await sleep(1200);
+    // README pictures show the app as with the real agents: hide the stand-in CLI warning.
+    await cdp.eval(`document.head.insertAdjacentHTML('beforeend', '<style>#standin,.hp .tag{display:none!important}.hp.test{color:inherit!important;border-color:var(--line)!important;font-weight:inherit!important}</style>')`);
 
     await req('POST', '/api/message', { text: LANG === 'en' ? 'I want to add an invoice export to CSV with a date filter.' : 'Chcem pridať export faktúr do CSV s filtrom podľa dátumu.', to: ['cl'] });
     await waitFor((s) => idle(s) && s.messages.some((m) => m.kind === 'agent' && m.status === 'done'));

@@ -2191,10 +2191,11 @@ async function fileDiff(rel) {
 function version(agent) {
   return new Promise((resolve) => {
     execFile(BIN[agent], ['--version'], { env: childEnv(), timeout: 15000 }, (e, out, err) => {
-      if (e && e.code === 'ENOENT') return resolve({ ok: false, version: null });
+      if (e && e.code === 'ENOENT') return resolve({ ok: false, version: null, standIn: false });
       const s = String(out || err || '');
       const m = s.match(/\d+\.\d+\.\d+[\w.-]*/);
-      resolve({ ok: !e || !!m, version: m ? m[0] : null });
+      // Stand-in test CLIs (test/fake-cli.js) mark their version output.
+      resolve({ ok: !e || !!m, version: m ? m[0] : null, standIn: s.includes('[DUO stand-in]') });
     });
   });
 }

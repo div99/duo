@@ -142,8 +142,8 @@ async function setProject() {
 
   await test('3. Stand-in CLIs are used (health)', async () => {
     const h = (await req('GET', '/api/health')).json;
-    eq(h.claude, { ok: true, version: '9.9.1' }, 'claude');
-    eq(h.codex, { ok: true, version: '0.99.0' }, 'codex');
+    eq(h.claude, { ok: true, version: '9.9.1', standIn: true }, 'claude');
+    eq(h.codex, { ok: true, version: '0.99.0', standIn: true }, 'codex');
     await setProject();
   });
 

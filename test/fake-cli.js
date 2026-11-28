@@ -17,7 +17,8 @@ const scenario = ctrl.scenario || process.env.DUO_FAKE_SCENARIO || 'agree';
 const delay = Number(ctrl.delay ?? process.env.DUO_FAKE_DELAY) || 0;
 
 if (args.includes('--version')) {
-  console.log(tool === 'claude' ? '9.9.1 (Claude Code)' : 'codex-cli 0.99.0');
+  // The marker lets DUO warn that these are not the real agents.
+  console.log(tool === 'claude' ? '9.9.1 (Claude Code) [DUO stand-in]' : 'codex-cli 0.99.0 [DUO stand-in]');
   process.exit(0);
 }
 
