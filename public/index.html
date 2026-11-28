@@ -74,6 +74,8 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 .sys{align-self:center;font-size:13px;color:var(--mute);background:var(--side);border:1px solid var(--line);border-radius:99px;padding:4px 14px;text-align:center;animation:in .22s}
 .card{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--side);animation:in .22s}
 .card p{margin:0 0 10px}
+.card .btns.alt{margin-top:10px}
+.fids{font:600 12px "Geist Mono",ui-monospace,Menlo,monospace;color:var(--mute);white-space:nowrap}
 .btns{display:flex;gap:8px;flex-wrap:wrap}
 .btns button{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:9px 14px;min-height:44px;display:flex;align-items:center;gap:8px;transition:border-color .15s}
 .btns button:hover{border-color:var(--ink)}
@@ -323,6 +325,7 @@ const I18N = {
     reviewBtn: (r) => (r === 'cx' ? 'Dať posúdiť Codexu' : 'Dať posúdiť Claudovi'),
     copy: 'Kopírovať', copied: 'Skopírované', removeImage: 'Odstrániť obrázok', image: 'Obrázok',
     tok: (i, o) => `vstup ${i} · výstup ${o}`, tokTitle: (i, c, o) => `Spotrebované tokeny: vstup ${i} (z toho z cache ${c}), výstup ${o}`,
+    unchanged: (a) => `${N[a]} nezmenil žiadny súbor.`, unchangedHint: 'Odpovedz mu a programovanie sa spustí znova.', replyHint: 'Napíš odpoveď…', reviewAnyway: 'Skontrolovať aj tak', endNoChange: 'Ukončiť bez zmien',
     asks: (a) => `${N[a]} sa pýta:`, ownAnswer: 'Alebo odpovedz vlastnými slovami…', ownDecision: 'Alebo napíš vlastné rozhodnutie…',
     summary: (n) => `Po 3 kolách ${plSk(n, 'zostal', 'zostali', 'zostalo')} ${n} ${plSk(n, 'bod', 'body', 'bodov')} bez zhody.`, decide: 'Rozhodni:', point: 'Bod',
     asAgent: (a) => (a === 'cl' ? 'Podľa Clauda' : 'Podľa Codexu'),
@@ -339,7 +342,7 @@ const I18N = {
       agreeAfter: (p) => `Zhoda na všetkých bodoch po ${p.r} ${plSk(p.r, 'kole', 'kolách', 'kolách')}`,
       permission: (p) => `${N[p.a]} dostal povolenie upravovať súbory`,
       toReviewer: (p) => `${N[p.a]} prepnutý do roly code reviewer`,
-      done: () => 'Hotovo', stopped: () => 'Zastavené',
+      done: () => 'Hotovo', stopped: () => 'Zastavené', endedNoChange: () => 'Postup ukončený bez zmien',
       projectChanged: (p) => `Projekt zmenený na ${p.path}`, internalError: (p) => `Vnútorná chyba: ${p.msg}`,
     },
     err: {
@@ -371,6 +374,7 @@ const I18N = {
     reviewBtn: (r) => `Ask ${N[r]} to review`,
     copy: 'Copy', copied: 'Copied', removeImage: 'Remove image', image: 'Image',
     tok: (i, o) => `in ${i} · out ${o}`, tokTitle: (i, c, o) => `Tokens used: input ${i} (${c} from cache), output ${o}`,
+    unchanged: (a) => `${N[a]} did not change any file.`, unchangedHint: 'Reply and the implementation will run again.', replyHint: 'Write your reply…', reviewAnyway: 'Review anyway', endNoChange: 'End without changes',
     asks: (a) => `${N[a]} asks:`, ownAnswer: 'Or answer in your own words…', ownDecision: 'Or write your own decision…',
     summary: (n) => `After 3 rounds, ${n} ${plEn(n, 'point is', 'points are')} still disputed.`, decide: 'Decide:', point: 'Point',
     asAgent: (a) => `As ${N[a]} says`,
@@ -387,7 +391,7 @@ const I18N = {
       agreeAfter: (p) => `Agreement on all points after ${p.r} ${plEn(p.r, 'round', 'rounds')}`,
       permission: (p) => `${N[p.a]} got permission to edit files`,
       toReviewer: (p) => `${N[p.a]} switched to the code reviewer role`,
-      done: () => 'Done', stopped: () => 'Stopped',
+      done: () => 'Done', stopped: () => 'Stopped', endedNoChange: () => 'Workflow ended without changes',
       projectChanged: (p) => `Project changed to ${p.path}`, internalError: (p) => `Internal error: ${p.msg}`,
     },
     err: {
@@ -859,9 +863,14 @@ function updateCard(el, m) {
     h = `<p>${esc(m.title || T().whoImplements)}</p><div class="btns">${m.options.map((o) => `<button type="button" data-v="${o.v}"${m.picked ? ' disabled' : ''}${m.picked === o.v ? ' class="pick"' : ''}>${o.agent ? avatar(o.agent) : ''}${esc(o.label || T().implements(o.agent))}</button>`).join('')}</div>`;
   } else if (m.ctype === 'question') {
     const done = !!m.picked;
-    h = `<p><b>${esc(T().asks(m.agent))}</b> ${esc(m.question)}</p>`;
+    h = `<p><b>${esc(T().asks(m.agent))}</b> ${esc(m.question)}${m.fids && m.fids.length > 1 ? ` <span class="fids">${esc(m.fids.join(', '))}</span>` : ''}</p>`;
     if (m.options.length) h += `<div class="btns">${m.options.map((o) => `<button type="button" data-v="${o.v}"${done ? ' disabled' : ''}${m.picked === o.v ? ' class="pick"' : ''}>${esc(o.label)}</button>`).join('')}</div>`;
     h += replyHtml('q', T().ownAnswer, done, m.picked === 'own' ? m.answer : '');
+  } else if (m.ctype === 'unchanged') {
+    const done = !!m.picked;
+    h = `<p><b>${esc(T().unchanged(m.agent))}</b> ${esc(T().unchangedHint)}</p>`;
+    h += replyHtml('q', T().replyHint, done, m.picked === 'own' ? m.answer : '');
+    h += `<div class="btns alt">${m.options.map((o) => `<button type="button" data-v="${o.v}"${done ? ' disabled' : ''}${m.picked === o.v ? ' class="pick"' : ''}>${esc(o.v === 'review' ? T().reviewAnyway : T().endNoChange)}</button>`).join('')}</div>`;
   } else if (m.ctype === 'summary') {
     const n = m.n;
     h = `<p><b>${esc(T().summary(n))}</b> ${esc(T().decide)}</p>`;

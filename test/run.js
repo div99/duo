@@ -712,6 +712,56 @@ async function setProject() {
     eq(readJson('chats', s.chat + '.json').codexTotal.in, 62000, 'súčet relácie sa pamätá');
   });
 
+  // Nový chat v čistom git projekte až po výber programátora.
+  async function toImplement(name) {
+    const proj = path.join(TMP, name);
+    fs.mkdirSync(proj, { recursive: true });
+    fs.writeFileSync(path.join(proj, 'a.txt'), 'a\n');
+    for (const a of [['init', '-q'], ['add', '.'], ['commit', '-qm', 'init']]) execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: proj });
+    eq((await post('/api/project', { path: proj })).status, 200, 'projekt');
+    await msg('Úloha.', ['cl']);
+    await waitFor(done(1), 8000, 'návrh');
+    await reviewBy('cx');
+    const s = await waitFor((s) => idle(s) && lastCard(s, 'decision') && s, 8000, 'karta');
+    await decide({ id: lastCard(s, 'decision').id, value: 'cl' });
+    return waitFor((s) => idle(s) && lastCard(s, 'unchanged') && s, 8000, 'karta bez zmien');
+  }
+
+  await test('Bez zmeny súborov sa kontrola nespustí; odpoveď spustí programovanie znova', async () => {
+    ctrl({ scenario: 'nochange' });
+    let s = await toImplement('nic1');
+    const before = calls().length;
+    assert(!s.messages.some((m) => m.role === 'codeReviewer'), 'code review sa nespustil');
+    const card = [...s.messages].reverse().find((m) => m.ctype === 'unchanged');
+    eq((await decide({ id: card.id, value: 'own', text: '  ' })).status, 409, 'prázdna odpoveď');
+    eq((await decide({ id: card.id, value: 'own', text: 'ODPOVED: obnov ich' })).status, 200, 'odpoveď');
+    eq((await decide({ id: card.id, value: 'end' })).status, 409, 'druhýkrát sa nedá');
+    s = await waitFor((s) => idle(s) && s.wf.step === 5 && lastCard(s, 'question') && s, 8000, 'otázky po kontrole');
+    const cs = calls().slice(before);
+    eq(cs.map((c) => `${c.role}:${c.write}`), ['implement:true', 'codereview:false', 'triage:false'], 'poradie');
+    assert(cs[0].prompt.includes('ODPOVED: obnov ich') && cs[1].prompt.includes('ODPOVED: obnov ich'), 'odpoveď dostane programátor aj kontrolór');
+    const qs = s.messages.filter((m) => m.ctype === 'question');
+    eq(qs.map((q) => q.fids), [['F1', 'F2'], ['F3']], 'rovnaká otázka iba raz');
+    await decide({ id: qs[0].id, value: '0' });
+    await decide({ id: qs[1].id, value: '1' });
+    await waitFor((s) => idle(s) && s.wf.done, 8000, 'hotovo');
+    const fix = calls().filter((c) => c.role === 'fix').pop().prompt;
+    assert(/F1:.*Áno/.test(fix) && /F2:.*Áno/.test(fix) && /F3:.*Nie/.test(fix), 'odpoveď platí pre všetky spojené nálezy: ' + fix);
+  });
+
+  await test('Bez zmeny súborov: ukončiť alebo skontrolovať aj tak', async () => {
+    ctrl({ scenario: 'nochange' });
+    await post('/api/new');
+    let s = await toImplement('nic2');
+    await decide({ id: lastCard(s, 'unchanged').id, value: 'end' });
+    s = await state();
+    eq([s.wf.active, sysTexts(s.messages).pop()], [false, 'endedNoChange'], 'ukončené');
+    await post('/api/new');
+    s = await toImplement('nic3');
+    await decide({ id: lastCard(s, 'unchanged').id, value: 'review' });
+    await waitFor((s) => idle(s) && s.messages.some((m) => m.role === 'codeReviewer' && m.status === 'done'), 8000, 'kontrola');
+  });
+
   await test('Chýbajúce CLI → chyba v chate', async () => {
     await stopServer(server);
     const fakeHome = path.join(TMP, 'home');

@@ -365,10 +365,17 @@ function earlierBlock(w, en) {
   return `\n${head}\n${quote(w.earlier.join('\n\n---\n\n'))}\n`;
 }
 function resultBlock(w, en) {
-  if (!w.points.length) return '';
-  const lines = w.points.map((p) => (en ? `- ${p.id} "${p.title}": ${pointResult(p, w, true)}` : `- ${p.id} „${p.title}“: ${pointResult(p, w, false)}`));
-  const head = en ? 'Result of the review, discussion and the user\'s decisions (takes priority over the proposal):' : 'Výsledok posúdenia, diskusie a rozhodnutí používateľa (má prednosť pred návrhom):';
-  return `\n${head}\n${lines.join('\n')}\n`;
+  let out = '';
+  if (w.points.length) {
+    const lines = w.points.map((p) => (en ? `- ${p.id} "${p.title}": ${pointResult(p, w, true)}` : `- ${p.id} „${p.title}“: ${pointResult(p, w, false)}`));
+    const head = en ? 'Result of the review, discussion and the user\'s decisions (takes priority over the proposal):' : 'Výsledok posúdenia, diskusie a rozhodnutí používateľa (má prednosť pred návrhom):';
+    out += `\n${head}\n${lines.join('\n')}\n`;
+  }
+  if (w.notes && w.notes.length) {
+    const head = en ? 'The user\'s replies during implementation (they take priority over everything above):' : 'Odpovede používateľa počas implementácie (majú prednosť pred všetkým vyššie):';
+    out += `\n${head}\n${quote(w.notes.join('\n\n---\n\n'))}\n`;
+  }
+  return out;
 }
 // w.changed: súbory zmenené implementujúcim, [] ak sa nezistila zmena, null mimo gitu.
 function changesBlock(w, en) {
@@ -434,6 +441,7 @@ Dohodnutý návrh (autor: ${NAME[w.author]}):
 ${quote(w.proposal)}
 ${resultBlock(w, false)}
 Implementuj dohodnutý návrh. Nerob nič navyše.
+Ak bez odpovede používateľa nevieš pokračovať, nič nemeň a polož stručnú otázku.
 Ak projekt má testy, spusti ich.
 Na konci napíš krátko, čo si zmenil, a výsledok testov. Píš po slovensky.`,
 
@@ -456,6 +464,7 @@ ${w.findings.map((f) => `- ${f.id} [${f.severity}] ${f.file ? f.file + (f.line ?
 Posúď každý nález. Zatiaľ nič nemeň.
 - "fix": nález je relevantný a opravíš ho.
 - "ask": nález je v rozpore s dohodnutým návrhom alebo nie je jasný. Do "question" napíš otázku pre používateľa a do "options" 2 až 3 krátke možnosti odpovede.
+  Ak viac nálezov čaká na to isté rozhodnutie, použi pri nich presne rovnaký text "question" aj rovnaké "options".
 - "skip": nález nie je relevantný. Do "reason" napíš prečo.
 Buď stručný. Píš po slovensky.
 
@@ -526,6 +535,7 @@ Agreed proposal (author: ${NAME[w.author]}):
 ${quote(w.proposal)}
 ${resultBlock(w, true)}
 Implement the agreed proposal. Do nothing extra.
+If you cannot continue without an answer from the user, change nothing and ask a short question.
 If the project has tests, run them.
 At the end, write briefly what you changed and the test result. Write in English.`,
 
@@ -548,6 +558,7 @@ ${w.findings.map((f) => `- ${f.id} [${f.severity}] ${f.file ? f.file + (f.line ?
 Assess each finding. Do not change anything yet.
 - "fix": the finding is relevant and you will fix it.
 - "ask": the finding conflicts with the agreed proposal or is not clear. In "question" write a question for the user and in "options" 2 to 3 short answer options.
+  If several findings wait for the same decision, use exactly the same "question" text and the same "options" for them.
 - "skip": the finding is not relevant. In "reason" write why.
 Be brief. Write in English.
 
@@ -1084,7 +1095,16 @@ async function implement(w, I, tok) {
   w.changed = after ? changedFiles(before, after) : null;
   if (diff) { res.msg.diff = diff; upd(res.msg); }
   if (!alive(tok, w, res)) return;
+  // V gite je jasné, že sa nič nezmenilo: kontrola by nemala čo kontrolovať.
+  if (w.changed && !w.changed.length) return askUnchanged(w);
   await codeReview(w, tok);
+}
+
+function askUnchanged(w) {
+  const card = push({ kind: 'card', ctype: 'unchanged', agent: w.implementer, options: [{ v: 'review' }, { v: 'end' }], picked: null, answer: null });
+  w.waiting = 'unchanged';
+  w.cardId = card.id;
+  emitWf();
 }
 
 async function codeReview(w, tok) {
@@ -1107,11 +1127,19 @@ async function triage(w, tok) {
   save();
   const asks = w.triage.filter((t) => t.decision === 'ask');
   if (asks.length) {
-    w.questions = asks.map((t) => {
+    // Rovnaká otázka s rovnakými možnosťami sa položí iba raz.
+    const groups = new Map();
+    for (const t of asks) {
+      const question = t.question || t.reason;
+      const key = JSON.stringify([question, ...t.options].map((x) => x.trim().toLowerCase()));
+      if (!groups.has(key)) groups.set(key, { question, options: t.options, fids: [] });
+      groups.get(key).fids.push(t.id);
+    }
+    w.questions = [...groups.values()].map((g) => {
       const card = push({
-        kind: 'card', ctype: 'question', agent: w.implementer, fid: t.id,
-        question: t.question || t.reason,
-        options: t.options.map((o, i) => ({ v: String(i), label: o })),
+        kind: 'card', ctype: 'question', agent: w.implementer, fids: g.fids,
+        question: g.question,
+        options: g.options.map((o, i) => ({ v: String(i), label: o })),
         picked: null, answer: null,
       });
       return card.id;
@@ -1208,9 +1236,26 @@ function onDecision(body) {
     return null;
   }
 
+  if (card.ctype === 'unchanged') {
+    if (card.picked || w.waiting !== 'unchanged' || w.cardId !== card.id) return 'decisionInvalid';
+    const answer = body.value === 'own' ? str(body.text).slice(0, 4000) : '';
+    if (!answer && body.value !== 'review' && body.value !== 'end') return 'invalidChoice';
+    card.picked = body.value;
+    if (answer) card.answer = answer;
+    upd(card);
+    w.waiting = null;
+    if (answer) {
+      w.notes = [...(w.notes || []), answer];
+      track(implement(w, w.implementer, stopAuto()));
+    } else if (body.value === 'review') track(codeReview(w, stopAuto()));
+    else { stopAuto(); state.wf = null; emitWf(); sys('endedNoChange'); }
+    return null;
+  }
+
   if (card.ctype === 'question') {
     if (w.waiting !== 'questions' || !(w.questions || []).includes(card.id) || card.picked) return 'decisionInvalid';
-    const t = w.triage.find((x) => x.id === card.fid);
+    const fids = card.fids || [card.fid];
+    const related = w.triage.filter((x) => fids.includes(x.id));
     if (body.value === 'own' && str(body.text)) { card.picked = 'own'; card.answer = str(body.text).slice(0, 4000); }
     else {
       const opt = card.options.find((o) => o.v === String(body.value));
@@ -1218,7 +1263,7 @@ function onDecision(body) {
       card.picked = opt.v;
       card.answer = opt.label;
     }
-    if (t) t.answer = card.answer;
+    for (const t of related) t.answer = card.answer;
     upd(card);
     const all = w.questions.every((id) => { const c = findMsg(id); return c && c.picked; });
     if (all) track(fixStep(w, stopAuto())); else save();

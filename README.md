@@ -44,7 +44,7 @@ DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-clic
 2. **Write what you want** – to one agent or both. It is an ordinary chat.
 3. **Ask for a review** – the button under an answer sends it to the other agent.
 4. **Decide** – the agents discuss disputed points for at most 3 rounds. If they do not agree, you choose or write your own solution.
-5. **Choose who writes the code** – the other one checks the changes. Problems get fixed, and if something is unclear, the agent asks you.
+5. **Choose who writes the code** – the other one checks the changes. Problems get fixed, and if something is unclear, the agent asks you. If no file was changed, you can reply and the implementation runs again.
 
 ## Good to know
 

@@ -362,6 +362,30 @@ async function shot(cdp, name, { width, height, dark }) {
     await shot(cdp, '12-panel-mobil', { width: 390, height: 844 });
     await cdp.eval(`document.getElementById('filesClose').click()`);
 
+    // Programátor nič nezmenil: karta s odpoveďou.
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
+    ctrl({ scenario: 'nochange' });
+    execFileSync('git', ['add', '-A'], { cwd: PROJ });
+    await cdp.eval(`document.getElementById('new').click()`);
+    await sleep(500);
+    await cdp.eval(`(() => { const t = document.getElementById('ta'); t.value = 'Úloha bez zmeny'; t.dispatchEvent(new Event('input')); document.getElementById('send').click(); })()`);
+    await sleep(500);
+    await waitFor((s) => idle(s));
+    await sleep(300);
+    await cdp.eval(`document.querySelector('.rvbtn').click()`);
+    await waitFor((s) => idle(s) && s.messages.some((m) => m.ctype === 'decision'));
+    await sleep(500);
+    await cdp.eval(`document.querySelector('.card .btns button').click()`);
+    await waitFor((s) => idle(s) && s.messages.some((m) => m.ctype === 'unchanged'));
+    await sleep(600);
+    const uc = await cdp.eval(`(() => { const c = [...document.querySelectorAll('.card')].pop(); return { text: c.querySelector('p').textContent, btns: [...c.querySelectorAll('.btns button')].map(b => b.textContent).join('|'), input: !!c.querySelector('input') }; })()`);
+    check(uc.input && uc.text.includes('nezmenil žiadny súbor') && uc.btns === 'Skontrolovať aj tak|Ukončiť bez zmien', 'bez zmien: karta s odpoveďou a voľbami', JSON.stringify(uc));
+    await shot(cdp, '13-bez-zmien', { width: 1280, height: 900 });
+    await cdp.eval(`(() => { const c = [...document.querySelectorAll('.card')].pop(); const i = c.querySelector('input'); i.value = 'ODPOVED: pokračuj'; c.querySelector('.reply button').click(); })()`);
+    await waitFor((s) => idle(s) && s.messages.some((m) => m.role === 'codeReviewer'));
+    await sleep(600);
+    check(await cdp.eval(`(() => { const f = [...document.querySelectorAll('.fids')].map(e => e.textContent); return f.join('|') === 'F1, F2'; })()`), 'rovnaké otázky v jednej karte');
+
     check(cdp.problems.length === 0, 'žiadne chyby v konzole', cdp.problems.join(' | '));
   } finally {
     chrome.kill();

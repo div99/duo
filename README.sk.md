@@ -44,7 +44,7 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 2. **Napíš, čo chceš** – jednému agentovi alebo obom. Je to obyčajný chat.
 3. **Daj návrh posúdiť** – tlačidlom pod odpoveďou ho pošleš druhému agentovi.
 4. **Rozhodni** – o sporných bodoch agenti najviac 3 kolá diskutujú. Ak sa nezhodnú, vyberieš ty alebo napíšeš vlastné riešenie.
-5. **Vyber, kto bude programovať** – druhý skontroluje zmeny. Chyby sa opravia, a ak niečo nie je jasné, agent sa ťa opýta.
+5. **Vyber, kto bude programovať** – druhý skontroluje zmeny. Chyby sa opravia, a ak niečo nie je jasné, agent sa ťa opýta. Ak nezmení žiadny súbor, môžeš mu odpovedať a programovanie sa spustí znova.
 
 ## Čo sa hodí vedieť
 

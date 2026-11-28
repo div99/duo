@@ -82,7 +82,10 @@ function answer() {
       return { acts: [['Read', { file_path: 'README.md' }]], text: why + '\n\n' + duo({ verdict: pts.every((p) => p.status === 'agree') ? 'agree' : 'disagree', points: pts }) };
     }
     case 'implement':
-      if (write) fs.writeFileSync(path.join(process.cwd(), 'impl.txt'), 'riadok 1\nriadok 2\n');
+      // nochange: bez odpovede používateľa sa iba opýta a nič nezmení.
+      if (scenario === 'nochange' && !prompt.includes('ODPOVED')) return { text: L('Môžem obnoviť súbory?', 'May I restore the files?') };
+      // Náhodný obsah, aby každá implementácia znamenala zmenu.
+      if (write) fs.writeFileSync(path.join(process.cwd(), 'impl.txt'), `riadok 1\nriadok 2 ${crypto.randomUUID()}\n`);
       return { acts: [['Write', { file_path: path.join(process.cwd(), 'impl.txt') }], ['Bash', { command: 'npm test' }]], text: L('Hotovo. Testy: 3 z 3 prešli.', 'Done. The export streams row by row. Tests: 14 of 14 passed.', 'Hotovo. Export streamuje po riadkoch. Testy: 14 z 14 prešlo.') };
     case 'codereview':
       return { acts: [['Bash', { command: 'git status' }], ['Bash', { command: 'git diff' }]], text: L('Našiel som 3 veci:', 'I found 3 things:') + '\n\n' + duo({ findings: [
@@ -90,6 +93,10 @@ function answer() {
         { id: 'F2', severity: 'low', file: 'impl.txt', line: 2, title: L('Názov', 'File name', 'Názov súboru'), text: L('Chýba dátum.', 'The date range is missing.', 'Chýba v ňom rozsah dátumov.') },
         { id: 'F3', severity: 'medium', file: '', line: 0, title: 'Limit', text: L('Limit 10 000 riadkov.', 'Limit the export to 10,000 rows.', 'Odporúčam obmedziť export na 10 000 riadkov.') }] }) };
     case 'triage':
+      if (scenario === 'nochange') {
+        const same = { decision: 'ask', reason: 'x', question: 'Obnoviť?', options: ['Áno', 'Nie'] };
+        return { text: duo({ triage: [{ id: 'F1', ...same }, { id: 'F2', ...same }, { id: 'F3', ...same, question: 'Iná otázka?' }] }) };
+      }
       return { text: duo({ triage: [
         { id: 'F1', decision: 'fix', reason: L('Relevantné.', 'Relevant – escaping is missing.', 'Relevantné – chýba escapovanie.') },
         { id: 'F2', decision: 'skip', reason: L('Názov už má dátum.', 'The name already has the period.', 'Názov už obsahuje obdobie.') },
