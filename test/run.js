@@ -548,7 +548,7 @@ async function setProject() {
     await waitFor((s) => s.busy.cl, 4000, 'beží');
     eq((await post('/api/open', { id: second })).status, 200, 'prepnutie');
     const s = await state();
-    eq([s.chat, s.busy, s.messages.length], [second, { cl: false, cx: false, test: false }, 2], 'druhý chat bez cudzích správ');
+    eq([s.chat, s.busy, s.messages.length], [second, { cl: false, cx: false }, 2], 'druhý chat bez cudzích správ');
     await sleep(600);
     eq((await state()).messages.length, 2, 'ani neskôr nič nepribudne');
     const old = readJson('chats', first + '.json').messages;
@@ -1136,55 +1136,6 @@ async function setProject() {
     const s = await waitFor((s) => idle(s) && s.wf.done && donePill(s).params.open && s, 8000, 'hotovo');
     eq(donePill(s).params.open.map((o) => [o.id, o.why, o.reason]), [['F1', 'skipped', 'Nie je to chyba.']], 'preskočený');
     ctrl({ scenario: 'agree' });
-  });
-
-  await test('Testy projektu spúšťa DUO a výsledok dostane kontrolór', async () => {
-    ctrl({ scenario: 'agree' });
-    const proj = path.join(TMP, 'testy1');
-    fs.mkdirSync(proj, { recursive: true });
-    await post('/api/new');
-    await post('/api/project', { path: proj });
-    fs.writeFileSync(path.join(proj, 'package.json'), '{"scripts":{"test":"node t.js"}}');
-    await post('/api/project', { path: TMP });
-    await post('/api/project', { path: proj });
-    eq((await state()).tests, { command: '', suggest: 'npm test' }, 'návrh príkazu');
-    eq((await post('/api/testcmd', { command: ' echo VYSTUP-TESTU $DUO_PORT; exit 3 ' })).status, 200, 'uloženie');
-    await stopServer(server);
-    server = await startServer();
-    eq((await state()).tests.command, 'echo VYSTUP-TESTU $DUO_PORT; exit 3', 'pamätá sa pre projekt');
-    const git = (...a) => execFileSync('git', a, { cwd: proj }).toString();
-    git('init', '-q'); git('config', 'user.name', 't'); git('config', 'user.email', 't@t'); git('config', 'commit.gpgsign', 'false');
-    git('add', '.'); git('commit', '-qm', 'init');
-    await msg('Úloha.', ['cl']);
-    let s = await waitFor(done(1), 8000, 'návrh');
-    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
-    s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'hotovo');
-    const t = s.messages.find((m) => m.kind === 'test');
-    eq([t.status, t.code, t.output], ['fail', 3, 'VYSTUP-TESTU'], 'výsledok (bez premenných DUO)');
-    eq([donePill(s).params.tests.ok, donePill(s).params.tests.code], [false, 3], 'na karte Hotovo');
-    const before = calls().length;
-    await decide({ id: lastCard(s, 'offer').id, value: 'check' });
-    await waitFor((s) => idle(s) && lastCard(s, 'question'), 8000, 'kontrola');
-    const cr = calls()[before].prompt;
-    assert(cr.includes('VYSTUP-TESTU') && cr.includes('ZLYHALI (3)'), 'kontrolór dostal výsledok');
-    // Dlhý test sa dá zastaviť a postup potom dokončiť.
-    await post('/api/testcmd', { command: 'sleep 20' });
-    await post('/api/new');
-    await msg('Úloha 2.', ['cl']);
-    s = await waitFor(done(1), 8000, 'návrh');
-    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
-    await waitFor((s) => s.busy.test, 8000, 'test beží');
-    eq((await post('/api/commit', { id: 'm0', message: 'x' })).status, 409, 'počas testu nie');
-    await post('/api/stop');
-    s = await waitFor((s) => !s.busy.test && s.wf.resumable && s, 8000, 'zastavené');
-    eq(s.messages.filter((m) => m.kind === 'test').pop().status, 'stopped', 'test zastavený');
-    await post('/api/testcmd', { command: 'true' });
-    const n = calls().length;
-    await post('/api/resume');
-    s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'dokončené');
-    eq([calls().length, donePill(s).params.tests.ok], [n, true], 'bez nového programovania');
-    await post('/api/testcmd', { command: '' });
-    eq((await state()).tests.command, '', 'vypnuté');
   });
 
   await test('Vrátiť zmeny: stav pred úlohou, vlastná práca ostane', async () => {

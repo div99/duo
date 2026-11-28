@@ -50,7 +50,7 @@ async function waitFor(fn, ms = 10000) {
   while (Date.now() < end) { s = await state(); const v = fn(s); if (v) return v; await sleep(50); }
   throw new Error('čas vypršal: ' + JSON.stringify(s.wf) + '\n' + s.messages.slice(-5).map((m) => [m.kind, m.agent, m.role, m.ctype, m.status, (m.text || '').slice(0, 40), m.to].join(' ')).join('\n'));
 }
-const idle = (s) => !s.busy.cl && !s.busy.cx && !s.busy.test;
+const idle = (s) => !s.busy.cl && !s.busy.cx;
 const card = (s, t) => [...s.messages].reverse().find((m) => m.ctype === t);
 
 function getJSON(url) {
@@ -457,7 +457,7 @@ async function shot(cdp, name, { width, height, dark }) {
 
     check(await cdp.eval(`!document.querySelector('.offer button') && [...document.querySelectorAll('.st')].map(s => s.classList.contains('skip') ? 1 : 0).join('') === '011000'`), 'po vyžiadaní kontroly tlačidlo zmizne a fázy kontroly ožijú');
 
-    // Otázka programátora, zastavenie a pokračovanie, poznámka, testy a vrátenie zmien.
+    // Otázka programátora, zastavenie a pokračovanie, poznámka a vrátenie zmien.
     const newTask = async (text) => {
       await cdp.eval(`document.getElementById('new').click()`);
       await sleep(500);
@@ -468,13 +468,6 @@ async function shot(cdp, name, { width, height, dark }) {
     };
     ctrl({ scenario: 'ask' });
     await cdp.eval('window.confirm = () => true');
-    await cdp.eval(`document.getElementById('filesBtn').click()`);
-    await sleep(500);
-    await cdp.eval(`(() => { const i = document.getElementById('testcmd'); i.focus(); i.value = 'echo VYSTUP; exit 2'; i.dispatchEvent(new Event('change')); i.blur(); })()`);
-    await sleep(400);
-    check((await state()).tests.command === 'echo VYSTUP; exit 2', 'panel Projekt: príkaz na testy sa uloží');
-    await shot(cdp, '16-testy-panel', { width: 1280, height: 900 });
-    await cdp.eval(`document.getElementById('filesClose').click()`);
     const implFile = () => (fs.existsSync(path.join(PROJ, 'impl.txt')) ? fs.readFileSync(path.join(PROJ, 'impl.txt'), 'utf8') : null);
     const implBefore = implFile();
     await newTask('Úloha s otázkou');
@@ -502,17 +495,16 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
     ctrl({ scenario: 'agree' });
     await cdp.eval(`document.getElementById('resume').click()`);
-    await waitFor((s) => idle(s) && !s.busy.test && s.wf.done);
+    await waitFor((s) => idle(s) && s.wf.done);
     await sleep(700);
-    const tr = await cdp.eval(`(() => { const t = [...document.querySelectorAll('.testrun')].pop(); const c = [...document.querySelectorAll('.donecard')].pop(); return { run: t.querySelector('.hd').textContent, out: t.querySelector('pre')?.textContent, card: c.querySelector('.tfail')?.textContent, bar: document.getElementById('flowbar').hidden }; })()`);
-    check(tr.run.includes('zlyhali (kód 2)') && tr.out === 'VYSTUP' && tr.card.includes('zlyhali') && tr.bar, 'testy: výsledok v chate aj na karte Hotovo', JSON.stringify(tr));
-    // Kontrola so zlyhanými testami a otvorený nález.
+    check(await cdp.eval(`document.getElementById('flowbar').hidden`), 'po pokračovaní sa lišta skryje');
+    // Kontrola kódu a otvorený nález.
     ctrl({ scenario: 'unfixed' });
     await cdp.eval(`document.querySelector('.offer button').click()`);
     await waitFor((s) => idle(s) && s.messages.some((m) => m.ctype === 'question'));
     await sleep(500);
     await cdp.eval(`[...document.querySelectorAll('.card')].pop().querySelector('button[data-v="0"]').click()`);
-    await waitFor((s) => idle(s) && !s.busy.test && s.wf.done);
+    await waitFor((s) => idle(s) && s.wf.done);
     await sleep(700);
     const op = await cdp.eval(`(() => { const c = [...document.querySelectorAll('.donecard')].pop(); return { open: c.querySelector('.open')?.textContent, btns: [...c.querySelectorAll('button')].map(b => b.textContent).join('|') }; })()`);
     check(op.open && op.open.includes('F1') && op.open.includes('neopravené') && op.btns.includes('Vrátiť zmeny'), 'Hotovo: otvorené nálezy', JSON.stringify(op));
@@ -523,11 +515,6 @@ async function shot(cdp, name, { width, height, dark }) {
     await sleep(1200);
     const un = await cdp.eval(`(() => { const c = [...document.querySelectorAll('.donecard')].pop(); return c.querySelector('.dh').textContent; })()`);
     check(un.includes('Zmeny vrátené') && implFile() === implBefore, 'Vrátiť zmeny: súbor je ako pred úlohou', un);
-    await cdp.eval(`document.getElementById('filesBtn').click()`);
-    await sleep(400);
-    await cdp.eval(`(() => { const i = document.getElementById('testcmd'); i.value = ''; i.dispatchEvent(new Event('change')); })()`);
-    await cdp.eval(`document.getElementById('filesClose').click()`);
-
     // Zoznam s nerovnomerným odsadením sa zobrazí celý.
     ctrl({ scenario: 'agree', say: '  - prvy\n- druhy\n- treti' });
     await cdp.eval(`document.getElementById('new').click()`);

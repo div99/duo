@@ -150,23 +150,8 @@ textarea:focus-visible{outline:none}
 .flowbar button:disabled{opacity:.5;cursor:default}
 .idle{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--side)}
 .idle span{margin-right:auto}
-.testrun{border:1px solid var(--line);border-radius:14px;padding:10px 14px;background:var(--side);font-size:14px;animation:in .22s}
-.testrun .hd{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
-.testrun code{font:12px "Geist Mono",ui-monospace,Menlo,monospace;color:var(--mute);overflow-wrap:anywhere}
-.testrun .res{color:var(--mute)}
-.testrun.fail .res{color:var(--no)}
-.testrun summary{cursor:pointer;font-size:13px;color:var(--mute);margin-top:6px}
-.testrun pre{margin:6px 0 0;font:12px/1.6 "Geist Mono",ui-monospace,Menlo,monospace;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-.testrow{padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px;color:var(--mute)}
-.testrow div{display:flex;gap:8px;margin:4px 0}
-.testrow input{flex:1;min-width:0;font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg);color:var(--ink);outline:none;transition:border-color .15s}
-.testrow input:focus,.testrow input:focus-visible{outline:none;border-color:var(--mute)}
-.testrow button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:4px 12px;font-size:13px;white-space:nowrap}
-.testrow button[hidden]{display:none}
-.testrow small{font-size:12px}
 .donecard .open{margin:0 0 10px}
 .donecard .open>b{display:block;font-size:13px;margin-bottom:6px}
-.donecard .tfail{color:var(--no)}
 .notein{width:100%;font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-top:10px;background:var(--bg);color:var(--ink);outline:none;transition:border-color .15s}
 .notein:focus,.notein:focus-visible{outline:none;border-color:var(--mute)}
 .notein:disabled{color:var(--mute)}
@@ -342,7 +327,6 @@ textarea:focus-visible{outline:none}
 <div class="shade2" id="shade2" hidden></div>
 <aside class="files" id="files" hidden>
   <div class="hh"><b id="filesTitle">Projekt</b><span class="fname" id="filesName"></span><button class="thm" id="filesReload" type="button"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.4 8a5.4 5.4 0 1 1-1.7-3.9M13.5 2v2.7h-2.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="thm" id="filesClose" type="button"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
-  <div class="testrow"><label for="testcmd" id="testLbl"></label><div><input id="testcmd" type="text" spellcheck="false" autocomplete="off"><button type="button" id="testUse" hidden></button></div><small id="testHint"></small></div>
   <div class="tree" id="tree"></div>
   <div class="split" id="split" hidden><div class="dname" id="dname"></div><div class="dcode" id="dcode"></div></div>
 </aside>
@@ -372,8 +356,6 @@ const I18N = {
     stop: 'Zastaviť', stoppedNote: 'Zastavené.', invalidNote: 'Odpoveď nemala platný výsledok. Automatický postup sa zastavil.',
     stoppedFlow: 'Postup sa zastavil.', resume: 'Pokračovať', noteToggle: 'Pridať správu k zadaniu postupu', noteTo: 'k zadaniu postupu',
     idleText: (n) => `Agent sa ${n} min. neozval.`, wait: 'Počkať', nIdle: (a) => `${N[a]} sa dlho neozval`, endFlow: 'Ukončiť postup',
-    testTitle: 'Testy (DUO)', testRunning: 'bežia…', testOk: 'prešli', testStopped: 'zastavené', testFail: (c) => (c === 'timeout' ? 'prekročili časový limit' : `zlyhali (kód ${c})`), testOutput: 'Výstup',
-    testsLabel: 'Testy po zmene', testsPlaceholder: 'napr. npm test', testsUse: (c) => `Použiť ${c}`, testsHint: 'DUO príkaz spustí po programovaní a po opravách. Prázdne = netestuje.',
     noFindings: 'Bez nálezov.', openTitle: 'Otvorené nálezy', openWhy: { skipped: 'preskočené', unfixed: 'neopravené' },
     undo: 'Vrátiť zmeny', undoConfirm: (f) => `Vrátiť tieto súbory do stavu pred úlohou?\n\n${f}`, undone: 'Zmeny vrátené', undoKept: (f) => `Ponechané bez zmeny: ${f}`,
     reviewBtn: (r) => (r === 'cx' ? 'Dať posúdiť Codexu' : 'Dať posúdiť Claudovi'), implementBtn: 'Implementovať',
@@ -434,8 +416,6 @@ const I18N = {
     stop: 'Stop', stoppedNote: 'Stopped.', invalidNote: 'The answer had no valid result. The automatic workflow stopped.',
     stoppedFlow: 'The workflow stopped.', resume: 'Continue', noteToggle: 'Add the message to the workflow task', noteTo: 'to the workflow task',
     idleText: (n) => `No activity from the agent for ${n} min.`, wait: 'Wait', nIdle: (a) => `${N[a]} has been silent for a while`, endFlow: 'End the workflow',
-    testTitle: 'Tests (DUO)', testRunning: 'running…', testOk: 'passed', testStopped: 'stopped', testFail: (c) => (c === 'timeout' ? 'exceeded the time limit' : `failed (exit ${c})`), testOutput: 'Output',
-    testsLabel: 'Tests after changes', testsPlaceholder: 'e.g. npm test', testsUse: (c) => `Use ${c}`, testsHint: 'DUO runs this command after implementation and fixes. Empty = no tests.',
     noFindings: 'No findings.', openTitle: 'Open findings', openWhy: { skipped: 'skipped', unfixed: 'not fixed' },
     undo: 'Revert changes', undoConfirm: (f) => `Revert these files to their state before the task?\n\n${f}`, undone: 'Changes reverted', undoKept: (f) => `Left unchanged: ${f}`,
     reviewBtn: (r) => `Ask ${N[r]} to review`, implementBtn: 'Implement',
@@ -490,7 +470,7 @@ const sysText = (m) => (m.key && T().sys[m.key] ? T().sys[m.key](m.params || {})
 const errText = (m) => [m.errKey ? fmt(T().err[m.errKey], m.errParams) : '', m.err || ''].filter(Boolean).join('\n\n');
 const SEND_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-const S = { msgs: new Map(), busy: { cl: false, cx: false }, tests: null, icons: { cl: null, cx: null }, project: '', projectLabel: '', sel: loadSel(), health: null, att: [], chats: null, chat: '' };
+const S = { msgs: new Map(), busy: { cl: false, cx: false }, icons: { cl: null, cx: null }, project: '', projectLabel: '', sel: loadSel(), health: null, att: [], chats: null, chat: '' };
 const openLogs = new Set();
 const els = new Map();
 
@@ -598,7 +578,7 @@ function md(src) {
 // Odstráni blok duo (aj neúplný počas písania).
 const stripDuo = (t) => String(t || '').replace(/```duo[^\n]*\n[\s\S]*?```/g, '').replace(/```duo[\s\S]*$/, '').trim();
 
-const isBusy = () => !!(S.busy.cl || S.busy.cx || S.busy.test);
+const isBusy = () => !!(S.busy.cl || S.busy.cx);
 // Lišta nad písaním: pokračovanie zastaveného postupu a pridanie správy k zadaniu.
 function renderFlow() {
   const wf = S.wf || {}, bar = $('flowbar');
@@ -618,26 +598,6 @@ $('flowbar').addEventListener('click', async (e) => {
   const r = await api('/api/resume');
   if (!r.ok) { b.disabled = false; alert(r.error); }
 });
-
-// Príkaz na testy otvoreného projektu (panel Projekt).
-function renderTests() {
-  const t = S.tests || { command: '', suggest: '' };
-  const inp = $('testcmd'), use = $('testUse');
-  $('testLbl').textContent = T().testsLabel;
-  $('testHint').textContent = T().testsHint;
-  inp.placeholder = T().testsPlaceholder;
-  if (document.activeElement !== inp || inp.dataset.project !== S.project) inp.value = t.command;
-  inp.dataset.project = S.project || '';
-  use.hidden = !!t.command || !t.suggest;
-  use.textContent = t.suggest ? T().testsUse(t.suggest) : '';
-}
-async function saveTests(command) {
-  const r = await api('/api/testcmd', { command });
-  if (r.ok) { S.tests = r.tests; renderTests(); } else alert(r.error);
-}
-$('testcmd').addEventListener('change', (e) => saveTests(e.target.value));
-$('testcmd').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
-$('testUse').addEventListener('click', () => saveTests(S.tests.suggest));
 
 // ---------- horný panel ----------
 // Tlačidlá „Implementovať“ a „Dať posúdiť …“ pod poslednou odpoveďou každého agenta (mimo bežiaceho postupu).
@@ -812,7 +772,7 @@ function upsert(m) {
   S.msgs.set(m.id, m);
   renderIntro();
   const old = els.get(m.id);
-  if (old && (m.kind === 'sys' || m.kind === 'test')) { const el = build(m); old.replaceWith(el); els.set(m.id, el); }
+  if (old && m.kind === 'sys') { const el = build(m); old.replaceWith(el); els.set(m.id, el); }
   else if (old) update(old, m);
   else { const el = build(m); els.set(m.id, el); col.append(el); }
   refreshReviewButtons();
@@ -840,8 +800,7 @@ function build(m) {
     el.append(copyRow(() => m.text));
     return el;
   }
-  if (m.kind === 'sys' && m.key === 'done' && m.params && ['files', 'pending', 'undo', 'undone', 'open', 'tests'].some((k) => m.params[k])) return doneCard(m);
-  if (m.kind === 'test') return testRunEl(m);
+  if (m.kind === 'sys' && m.key === 'done' && m.params && ['files', 'pending', 'undo', 'undone', 'open'].some((k) => m.params[k])) return doneCard(m);
   if (m.kind === 'sys') { el = frag('<div class="sys"></div>'); el.textContent = sysText(m); return el; }
   if (m.kind === 'agent') {
     el = frag(`<div class="msg">${avatar(m.agent)}<div class="ag"><div class="hd"><b>${N[m.agent]}</b><span class="role"></span><span class="tok" hidden></span></div><button class="act" type="button" aria-expanded="false"><span class="sp" aria-hidden="true"></span><span class="lbl"></span></button><div class="log"></div><div class="txt"></div><div class="xtra"></div></div></div>`);
@@ -898,34 +857,17 @@ function copyRow(getText) {
   return row;
 }
 
-// Testy, ktoré spustilo DUO.
-function testRunEl(m) {
-  const res = m.status === 'running' ? T().testRunning : m.status === 'ok' ? T().testOk : m.status === 'stopped' ? T().testStopped : T().testFail(m.code);
-  const el = frag(`<div class="testrun ${esc(m.status)}"><div class="hd"><b>${esc(T().testTitle)}</b><code>${esc(m.cmd)}</code><span class="res">${esc(res)}</span></div></div>`);
-  if (m.status === 'running') {
-    const stop = frag(`<button class="stop" type="button">${esc(T().stop)}</button>`);
-    stop.addEventListener('click', async () => { stop.disabled = true; await api('/api/stop'); });
-    el.querySelector('.hd').append(stop);
-  } else if (m.output) {
-    const d = frag(`<details><summary>${esc(T().testOutput)}</summary><pre></pre></details>`);
-    d.querySelector('pre').textContent = m.output;
-    el.append(d);
-  }
-  return el;
-}
-
 // „Hotovo“: prehľad zmien, zobrazenie v paneli, komit, push a voľba pamäte agentov.
 const drafts = new Map(); // rozpísaná správa komitu (kľúč = správa; otvorený formulár prežije prekreslenie)
 function doneCard(m) {
-  const { files, commit, message, target, pending, fresh, undo, undoFiles, undone, open, tests } = m.params;
+  const { files, commit, message, target, pending, fresh, undo, undoFiles, undone, open } = m.params;
   const el = frag('<div class="card donecard"></div>');
   const head = (extra = '') => `<div class="dh"><b>${esc(T().sys.done())}</b>${extra}</div>`;
   const memory = pending ? `<label class="fresh"><input type="checkbox"${fresh ? ' checked' : ''}><span>${esc(T().freshLabel)}</span></label>` : '';
   const sum = (k) => (files || []).reduce((n, f) => n + (f[k] || 0), 0);
   const stats = () => head(`<span>${esc(T().nFiles(files.length))} · <span class="add">+${sum('add')}</span>${sum('del') ? ` <span class="del">-${sum('del')}</span>` : ''}</span>`);
-  // Výsledok testov a nálezy, ktoré ostali otvorené.
-  const report = () => (tests ? `<p class="note${tests.ok ? '' : ' tfail'}">${esc(T().testTitle)}: ${esc(tests.ok ? T().testOk : T().testFail(tests.code))} · <code>${esc(tests.cmd)}</code></p>` : '')
-    + (open ? `<div class="open"><b>${esc(T().openTitle)}</b>${pointsHtml(open.map((o) => ({ id: o.id, title: o.title, text: [T().openWhy[o.why], o.reason].filter(Boolean).join(' – '), chip: 'sev:' + o.severity })))}</div>` : '');
+  // Nálezy, ktoré ostali otvorené.
+  const report = () => (open ? `<div class="open"><b>${esc(T().openTitle)}</b>${pointsHtml(open.map((o) => ({ id: o.id, title: o.title, text: [T().openWhy[o.why], o.reason].filter(Boolean).join(' – '), chip: 'sev:' + o.severity })))}</div>` : '');
   const undoBtn = undo ? `<button type="button" data-a="undo">${esc(T().undo)}</button>` : '';
   const showError = (r) => {
     el.querySelector(':scope > .err')?.remove();
@@ -1488,19 +1430,17 @@ function connect() {
     if (ev.t === 'state') {
       S.project = ev.project; S.projectLabel = ev.projectLabel; S.busy = ev.busy; S.icons = ev.icons || S.icons;
       clearTimeout(idleTimer); wasBusy = isBusy();
-      S.tests = ev.tests;
       LANG = ev.lang === 'en' ? 'en' : 'sk';
       applyStatic();
       S.chats = ev.chats || null; S.chat = ev.chat || '';
-      renderProject(); renderSteps(ev.wf); renderIcons(); renderAll(ev.messages); renderHist(); renderTests();
+      renderProject(); renderSteps(ev.wf); renderIcons(); renderAll(ev.messages); renderHist();
       $('filesBtn').hidden = !S.chats; refreshFiles();
     } else if (ev.t === 'lang') { if (ev.lang !== LANG) { LANG = ev.lang; relabel(); } }
     else if (ev.t === 'msg') upsert(ev.m);
     else if (ev.t === 'wf') renderSteps(ev.wf);
     else if (ev.t === 'chats') { S.chats = ev.chats; S.chat = ev.chat; renderHist(); }
     else if (ev.t === 'busy') { S.busy = ev.busy; renderIcons(); refreshReviewButtons(); renderFlow(); refreshFiles(); watchBusy(); }
-    else if (ev.t === 'tests') { S.tests = ev.tests; renderTests(); }
-    else if (ev.t === 'project') { S.project = ev.project; S.projectLabel = ev.projectLabel; S.tests = ev.tests; renderProject(); refreshFiles(); renderTests(); }
+    else if (ev.t === 'project') { S.project = ev.project; S.projectLabel = ev.projectLabel; renderProject(); refreshFiles(); }
     else if (ev.t === 'icons') { S.icons = ev.icons; renderIcons(); for (const [id, m] of S.msgs) { const el = els.get(id); if (el && (m.kind === 'agent' || m.kind === 'card')) { const n = build(m); el.replaceWith(n); els.set(id, n); } } }
   };
 }
@@ -1563,7 +1503,6 @@ function relabel() {
   renderIcons();
   renderSteps(S.wf);
   renderHist();
-  renderTests();
   if (filesOpen()) renderFiles();
   const top = thread.scrollTop;
   renderAll([...S.msgs.values()]);

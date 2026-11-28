@@ -55,14 +55,13 @@ When choosing the implementer you can add a note. After **Done** the agents star
 - **Keep your project in git,** so you can check and revert the changes.
 - **Stop** works at any time. A message during an automatic step stops it too. **Continue** finishes a stopped workflow.
 - **Adding to the task:** while DUO waits or the workflow is stopped, tick the box above the input. The agents get the message in the next steps.
-- **Tests:** set a command in the project panel (e.g. `npm test`). DUO runs it after implementation and after fixes. It runs without a sandbox, with your permissions.
 - **Silent agent:** after 10 minutes without activity you choose to wait or to stop it.
 - **Revert changes** works in git, until you commit and while the files have not changed since. Files ignored by git are not backed up.
 - **History:** **+** starts a new chat and keeps the old one. Find it under the clock button at the top left, where you can also delete it.
 - **Every chat belongs to one project.** Changing the project starts a new chat.
 - **Notifications:** when an agent finishes or waits for you and DUO is not in front, macOS notifies you.
 - **Usage:** each answer shows how many tokens it took.
-- **Files and changes:** the button at the top right opens the project tree and uncommitted git changes. The tree and the changes are read only.
+- **Files and changes:** the button at the top right opens the project tree and uncommitted git changes. Read only.
 - **Terminal:** the `>_` icon next to the path opens it in the project folder.
 - **Screenshots** go into a message with `Cmd+V`.
 - **Language and look:** Slovak or English, light or dark mode.
@@ -85,7 +84,6 @@ When choosing the implementer you can add a note. After **Done** the agents star
 | `DUO_HOME` | data folder (default `data/`) |
 | `DUO_NO_OPEN` | do not open the browser |
 | `DUO_IDLE_MS` | silence before the agent warning (default 10 minutes) |
-| `DUO_TEST_MS` | time limit of the project tests (default 10 minutes) |
 | `CHROME` | path to Chrome for tests and screenshots |
 
 - `server.js` – server, running the agents, workflow control

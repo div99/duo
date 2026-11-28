@@ -55,14 +55,13 @@ Pri výbere programátora mu môžeš pripísať poznámku. Po **Hotovo** začn�
 - **Projekt maj v gite,** nech si zmeny vieš skontrolovať a vrátiť.
 - **Zastaviť** sa dá kedykoľvek. Správa počas automatického kroku ho tiež zastaví. Zastavený postup dokončíš tlačidlom **Pokračovať**.
 - **Doplnenie zadania:** keď DUO čaká alebo je postup zastavený, zaškrtni políčko nad písaním. Správu dostanú agenti v ďalších krokoch.
-- **Testy:** v paneli Projekt nastav príkaz (napr. `npm test`). DUO ho spustí po programovaní a po opravách. Beží bez sandboxu, s tvojimi právami.
 - **Tichý agent:** ak sa 10 minút neozve, vyberieš, či počkať, alebo ho zastaviť.
 - **Vrátiť zmeny** funguje v gite, kým ich nekomitneš a kým sa súbory odvtedy nezmenili. Súbory, ktoré git ignoruje, sa nezálohujú.
 - **História:** tlačidlo **+** začne nový chat a starý ostane uložený. Nájdeš ho pod hodinami vľavo hore, kde ho môžeš aj zmazať.
 - **Každý chat patrí k jednému projektu.** Keď projekt zmeníš, začne sa nový chat.
 - **Upozornenia:** keď agent skončí alebo čaká na teba a DUO nemáš pred sebou, macOS ťa upozorní.
 - **Spotreba:** pri každej odpovedi vidíš, koľko tokenov stála.
-- **Súbory a zmeny:** tlačidlo vpravo hore otvorí strom projektu a nekomitnuté zmeny z gitu. Strom a zmeny sú iba na čítanie.
+- **Súbory a zmeny:** tlačidlo vpravo hore otvorí strom projektu a nekomitnuté zmeny z gitu. Iba na čítanie.
 - **Terminál:** ikona `>_` vedľa cesty ho otvorí v priečinku projektu.
 - **Screenshot** vložíš do správy cez `Cmd+V`.
 - **Jazyk a vzhľad:** slovenčina alebo angličtina, svetlý alebo tmavý režim.
@@ -85,7 +84,6 @@ Pri výbere programátora mu môžeš pripísať poznámku. Po **Hotovo** začn�
 | `DUO_HOME` | priečinok s dátami (predvolene `data/`) |
 | `DUO_NO_OPEN` | neotvárať prehliadač |
 | `DUO_IDLE_MS` | po akom tichu agenta upozorniť (predvolene 10 minút) |
-| `DUO_TEST_MS` | časový limit testov projektu (predvolene 10 minút) |
 | `CHROME` | cesta ku Chrome pre testy a snímky |
 
 - `server.js` – server, spúšťanie agentov, riadenie postupu

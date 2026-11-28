@@ -28,9 +28,8 @@ const imagePath = (id) => path.join(UPLOAD_DIR, id);
 const PUB = path.join(__dirname, 'public');
 const ICON_DIR = path.join(PUB, 'icons');
 const MAX_ROUNDS = 3;
-// Po takomto tichu agenta DUO upozorní; test projektu sa po limite ukončí.
+// Po takomto tichu agenta DUO upozorní.
 const IDLE_MS = Number(process.env.DUO_IDLE_MS) || 10 * 60 * 1000;
-const TEST_MS = Number(process.env.DUO_TEST_MS) || 10 * 60 * 1000;
 // Zálohy na „Vrátiť zmeny“: súbory, ktoré mali nekomitnuté zmeny pred zásahom agenta.
 const UNDO_DIR = path.join(DUO_HOME, 'undo');
 const MAX_UNDO_BYTES = 50e6;
@@ -85,8 +84,7 @@ const emptyChat = (project) => ({ id: crypto.randomBytes(8).toString('hex'), pro
 
 // state = jazyk, počítadlo správ a otvorený chat.
 // fresh: po „Hotovo“ začnú agenti ďalšiu správu s čistou pamäťou.
-// tests: príkaz na testy pre priečinok projektu (spúšťa ho DUO po zmene súborov).
-let state = { seq: 0, lang: 'sk', fresh: true, tests: {}, ...emptyChat(os.homedir()) };
+let state = { seq: 0, lang: 'sk', fresh: true, ...emptyChat(os.homedir()) };
 const LANGS = ['sk', 'en'];
 const lang = () => (state.lang === 'en' ? 'en' : 'sk');
 
@@ -117,7 +115,7 @@ function chatList() {
 // Procesy po reštarte servera už nebežia.
 function normalizeChat(c) {
   for (const m of c.messages) {
-    if ((m.kind === 'agent' || m.kind === 'test') && m.status === 'running') m.status = 'stopped';
+    if (m.kind === 'agent' && m.status === 'running') m.status = 'stopped';
     if (m.idle) m.idle = 0;
   }
   if (c.wf && !c.wf.waiting && c.wf.step !== 'done') c.wf.halted = true;
@@ -158,7 +156,6 @@ function loadState() {
   if (LANGS.includes(s.lang)) state.lang = s.lang;
   if (typeof s.fresh === 'boolean') state.fresh = s.fresh;
   if (typeof s.project === 'string') state.project = s.project;
-  if (s.tests && typeof s.tests === 'object') state.tests = s.tests;
   if (Array.isArray(s.messages)) {
     // Starší formát: jediný chat priamo v state.json. Presunie sa do histórie.
     Object.assign(state, normalizeChat({ ...s, id: state.id, updated: 0 }));
@@ -189,7 +186,7 @@ function saveNow() {
       chats.set(state.id, meta);
       if (changed) emitChats();
     }
-    writeJson(STATE_FILE, { v: 2, seq: state.seq, lang: state.lang, fresh: state.fresh, current: state.id, project: state.project, tests: state.tests });
+    writeJson(STATE_FILE, { v: 2, seq: state.seq, lang: state.lang, fresh: state.fresh, current: state.id, project: state.project });
   } catch (e) { process.stderr.write('DUO: stav sa nepodarilo uložiť: ' + e.message + '\n'); }
 }
 function save() { if (!saveTimer) saveTimer = setTimeout(saveNow, 200); }
@@ -203,7 +200,7 @@ function emit(ev) {
   for (const res of clients) res.write(data);
 }
 
-const STEP_INDEX = { proposal: 0, review: 1, discussion: 2, decision: 3, implement: 3, verify: 3, codereview: 4, triage: 5, fix: 5, verifyfix: 5, recheck: 5, done: 6 };
+const STEP_INDEX = { proposal: 0, review: 1, discussion: 2, decision: 3, implement: 3, codereview: 4, triage: 5, fix: 5, recheck: 5, done: 6 };
 function wfView() {
   const w = state.wf;
   // Fázy sa zobrazia až pri posúdení. Samotná prvá správa je obyčajný rozhovor.
@@ -219,19 +216,8 @@ function emitWf() { emit({ t: 'wf', wf: wfView() }); save(); }
 function emitChats() { emit({ t: 'chats', chat: state.id, chats: chatList() }); }
 
 const running = { cl: null, cx: null };
-let testRun = null; // bežiaci test projektu
-const busyView = () => ({ cl: !!running.cl, cx: !!running.cx, test: !!testRun });
-const anyBusy = () => !!testRun || AGENTS.some((a) => running[a]);
-
-// Nastavenie testov otvoreného projektu a návrh podľa package.json.
-function testsView() {
-  let suggest = '';
-  try {
-    const t = JSON.parse(fs.readFileSync(path.join(state.project, 'package.json'), 'utf8')).scripts.test;
-    if (t && !/no test specified/.test(t)) suggest = 'npm test';
-  } catch { /* bez package.json */ }
-  return { command: state.tests[state.project] || '', suggest };
-}
+const busyView = () => ({ cl: !!running.cl, cx: !!running.cx });
+const anyBusy = () => AGENTS.some((a) => running[a]);
 function emitBusy() { emit({ t: 'busy', busy: busyView() }); }
 
 function icons() {
@@ -254,7 +240,6 @@ function snapshot() {
     wf: wfView(),
     busy: busyView(),
     icons: icons(),
-    tests: testsView(),
   };
 }
 
@@ -425,15 +410,6 @@ function notesBlock(w, en) {
   const head = en ? 'The user\'s notes and replies (they take priority over everything above):' : 'Poznámky a odpovede používateľa (majú prednosť pred všetkým vyššie):';
   return `\n${head}\n${quote(w.notes.join('\n\n---\n\n'))}\n`;
 }
-// Výsledok testov, ktoré spustilo DUO.
-function testBlock(w, en) {
-  const t = w.tests;
-  if (!t) return '';
-  const result = t.ok ? (en ? 'passed' : 'prešli') : en ? `FAILED (${t.code})` : `ZLYHALI (${t.code})`;
-  const head = en ? `After the change, the DUO app ran the tests with \`${t.cmd}\`: ${result}. End of the output:` : `Aplikácia DUO po zmene spustila testy príkazom \`${t.cmd}\`: ${result}. Koniec výstupu:`;
-  const ask = t.ok ? '' : en ? '\nIf the failure is caused by the changes, report it as a finding.' : '\nAk zlyhanie spôsobili tieto zmeny, uveď ho ako nález.';
-  return `\n${head}\n${quote(t.output.slice(-3000) || '-')}${ask}\n`;
-}
 const findingLine = (f) => `- ${f.id} [${f.severity}] ${f.file ? f.file + (f.line ? ':' + f.line : '') + ' – ' : ''}${f.title ? f.title + ': ' : ''}${f.text}`;
 // Zoznam súborov zmenených opravami.
 function fixedBlock(w, en) {
@@ -534,7 +510,7 @@ ${statusRule(false)}`,
 ${quote(w.proposal)}
 ${taskBlock(w, false)}${resultBlock(w, false)}
 ${changesBlock(w, false)}
-${testBlock(w, false)}Hľadaj chyby, chýbajúce prípady a rozpory so zadaním a s dohodou. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
+Hľadaj chyby, chýbajúce prípady a rozpory so zadaním a s dohodou. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
 Každý nález je jedna položka F1, F2, … s krátkym názvom ("title") a vysvetlením ("text").
 Pri každom náleze uveď dôkaz: súbor, riadok a kedy to zlyhá. Štýl a drobnosti bez dopadu nie sú nálezy. Čo nevieš doložiť, neuvádzaj.
 Ak nemáš žiadny nález, daj prázdny zoznam "findings". To je v poriadku. Píš po slovensky.
@@ -561,7 +537,7 @@ ${blockRule('triage')}`,
     const answers = w.triage.filter((t) => t.decision === 'ask').map((t) => `- ${t.id}: otázka „${t.question || t.reason}“ – odpoveď používateľa: ${t.answer || '(bez odpovede)'}`);
     return `Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Teraz máš povolenie upravovať súbory v priečinku projektu.
 ${retry ? '\nTento krok už raz bežal a nedokončil sa. Časť opráv už môže byť v súboroch – skontroluj ich a dokonči.\n' : ''}${fixes.length ? `\nOprav tieto nálezy:\n${fixes.join('\n')}\n` : ''}${answers.length ? `\nPoužívateľ odpovedal na tvoje otázky. Postupuj podľa odpovedí:\n${answers.join('\n')}\n` : ''}
-${notesBlock(w, false)}${testBlock(w, false)}Nálezy, ktoré si preskočil, neopravuj. Nerob nič navyše.
+${notesBlock(w, false)}Nálezy, ktoré si preskočil, neopravuj. Nerob nič navyše.
 Ak bez odpovede používateľa nevieš prácu dokončiť, nehádaj: opýtaj sa.
 Ak projekt má testy, spusti ich.
 Na konci napíš krátko, čo si zmenil, a výsledok testov. Píš po slovensky.
@@ -576,7 +552,7 @@ Nálezy, ktoré mal vyriešiť:
 ${fixTargets(w, false)}
 ${notesBlock(w, false)}
 ${fixedBlock(w, false)}
-${testBlock(w, false)}Over iba dve veci: či sú tieto nálezy vyriešené a či opravy nepriniesli novú chybu. Iné veci neposudzuj. Iba čítaj, nič nemeň.
+Over iba dve veci: či sú tieto nálezy vyriešené a či opravy nepriniesli novú chybu. Iné veci neposudzuj. Iba čítaj, nič nemeň.
 Do "findings" daj iba nevyriešené nálezy (s pôvodným id) a nové chyby (id N1, N2, …), pri každom s dôkazom. Ak je všetko v poriadku, daj prázdny zoznam. Píš po slovensky.
 
 ${blockRule('findings')}`,
@@ -649,7 +625,7 @@ ${statusRule(true)}`,
 ${quote(w.proposal)}
 ${taskBlock(w, true)}${resultBlock(w, true)}
 ${changesBlock(w, true)}
-${testBlock(w, true)}Look for bugs, missing cases and conflicts with the request and the agreement. Only read – do not change anything. Be brief and specific.
+Look for bugs, missing cases and conflicts with the request and the agreement. Only read – do not change anything. Be brief and specific.
 Each finding is one item F1, F2, … with a short name ("title") and an explanation ("text").
 For each finding give evidence: the file, the line and when it fails. Style and trivia without impact are not findings. Leave out what you cannot support.
 If you have no findings, give an empty "findings" list. That is fine. Write in English.
@@ -676,7 +652,7 @@ ${blockRuleEn('triage')}`,
     const answers = w.triage.filter((t) => t.decision === 'ask').map((t) => `- ${t.id}: question "${t.question || t.reason}" – user's answer: ${t.answer || '(no answer)'}`);
     return `You are in the DUO app in the role IMPLEMENTER. You now have permission to edit files in the project folder.
 ${retry ? '\nThis step already ran once and did not finish. Some fixes may already be in the files – check them and finish.\n' : ''}${fixes.length ? `\nFix these findings:\n${fixes.join('\n')}\n` : ''}${answers.length ? `\nThe user answered your questions. Follow the answers:\n${answers.join('\n')}\n` : ''}
-${notesBlock(w, true)}${testBlock(w, true)}Do not fix the findings you skipped. Do nothing extra.
+${notesBlock(w, true)}Do not fix the findings you skipped. Do nothing extra.
 If you cannot finish without an answer from the user, do not guess: ask.
 If the project has tests, run them.
 At the end, write briefly what you changed and the test result. Write in English.
@@ -691,7 +667,7 @@ Findings to be resolved:
 ${fixTargets(w, true)}
 ${notesBlock(w, true)}
 ${fixedBlock(w, true)}
-${testBlock(w, true)}Check only two things: whether these findings are resolved and whether the fixes introduced a new bug. Do not review anything else. Only read – do not change anything.
+Check only two things: whether these findings are resolved and whether the fixes introduced a new bug. Do not review anything else. Only read – do not change anything.
 Put only the unresolved findings (with their original id) and new bugs (id N1, N2, …) into "findings", each with evidence. If everything is fine, give an empty list. Write in English.
 
 ${blockRuleEn('findings')}`,
@@ -1085,7 +1061,7 @@ async function startFrom(id, direct) {
   if (!m || m.kind !== 'agent' || m.role !== '' || m.status !== 'done' || !str(m.text)) return 'cannotReview';
   const ep = epoch;
   stopAuto();
-  await Promise.all([...AGENTS.map(killAgent), killTest()]);
+  await Promise.all(AGENTS.map(killAgent));
   await new Promise((r) => setTimeout(r, 0));
   if (ep !== epoch) return 'switching';
   const tok = autoToken;
@@ -1287,12 +1263,6 @@ async function implement(w, I, tok) {
   delete w.base;
   // V gite je jasné, že sa nič nezmenilo: kontrola by nemala čo kontrolovať.
   if (w.changed && !w.changed.length) return askUnchanged(w);
-  await afterImplement(w, tok);
-}
-
-async function afterImplement(w, tok) {
-  setStep(w, 'verify');
-  if (!(await runTests(w, tok))) return;
   if (w.direct && !w.checked) return offerCheck(w);
   await codeReview(w, tok);
 }
@@ -1403,8 +1373,6 @@ async function afterFix(w, tok) {
     w.open = [...(w.open || []), ...promised.map((f) => openItem(f, 'unfixed'))];
     return finishWf(w);
   }
-  setStep(w, 'verifyfix');
-  if (!(await runTests(w, tok))) return;
   await recheck(w, tok);
 }
 
@@ -1425,7 +1393,7 @@ async function resumeWf() {
   if (!can(w)) return 'nothingToResume';
   const ep = epoch;
   stopAuto();
-  await Promise.all([...AGENTS.map(killAgent), killTest()]);
+  await Promise.all(AGENTS.map(killAgent));
   // Prerušený krok musí najprv dobehnúť, inak by zastavil ten nový.
   await Promise.all([...jobs]);
   if (ep !== epoch || state.wf !== w || !can(w)) return 'nothingToResume';
@@ -1435,11 +1403,9 @@ async function resumeWf() {
     discussion: () => discussion(w, tok),
     decision: async () => askImplementer(w),
     implement: () => implement(w, w.implementer, tok),
-    verify: () => afterImplement(w, tok),
     codereview: () => codeReview(w, tok),
     triage: () => triage(w, tok),
     fix: () => fixStep(w, tok),
-    verifyfix: () => afterFix(w, tok),
     recheck: () => recheck(w, tok),
   };
   const run = steps[w.step];
@@ -1464,73 +1430,6 @@ function addNote(text, images) {
   }
   save();
   return null;
-}
-
-// ---------------------------------------------------------------------------
-// Testy projektu spustené aplikáciou
-
-function testEnv() {
-  const env = childEnv();
-  for (const k of Object.keys(env)) if (k.startsWith('DUO_')) delete env[k];
-  env.CI = '1';
-  return env;
-}
-// Vráti { code, output, stopped }.
-function execTest(cmd) {
-  return new Promise((resolve) => {
-    let proc;
-    try { proc = spawn('/bin/sh', ['-c', cmd], { cwd: state.project, env: testEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: true }); }
-    catch (e) { return resolve({ code: 'error', output: e.message, stopped: false }); }
-    const run = { proc, stopped: false };
-    run.done = new Promise((r) => { run.finish = r; });
-    testRun = run;
-    emitBusy();
-    let output = '', timedOut = false, settled = false;
-    const kill = (sig) => { try { process.kill(-proc.pid, sig); } catch { /* už skončil */ } };
-    const limit = setTimeout(() => { timedOut = true; kill('SIGKILL'); }, TEST_MS);
-    const add = (d) => { output = (output + d).slice(-8000); };
-    for (const stream of [proc.stdout, proc.stderr]) { stream.setEncoding('utf8'); stream.on('data', add); }
-    const end = (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(limit);
-      if (testRun === run) testRun = null;
-      emitBusy();
-      run.finish();
-      resolve({ code: timedOut ? 'timeout' : code, output: output.replace(/\x1b\[[0-9;]*m/g, '').trim(), stopped: run.stopped });
-    };
-    proc.on('error', (e) => { add(e.message); end('error'); });
-    // Procesy, ktoré test nechal bežať, by držali výstup otvorený.
-    proc.on('exit', () => setTimeout(() => kill('SIGKILL'), 200));
-    proc.on('close', (code) => end(code));
-  });
-}
-async function killTest() {
-  const run = testRun;
-  if (!run) return;
-  run.stopped = true;
-  try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { /* už skončil */ }
-  const t = setTimeout(() => { try { process.kill(-run.proc.pid, 'SIGKILL'); } catch { /* už skončil */ } }, 4000);
-  await run.done;
-  clearTimeout(t);
-}
-// false = postup nemá pokračovať (zastavený).
-async function runTests(w, tok) {
-  delete w.tests;
-  const cmd = state.tests[state.project];
-  if (!cmd || !fs.existsSync(state.project)) return alive(tok, w);
-  const msg = push({ kind: 'test', cmd, status: 'running', code: null, output: '' });
-  const r = await execTest(cmd);
-  Object.assign(msg, { status: r.stopped ? 'stopped' : r.code === 0 ? 'ok' : 'fail', code: r.code, output: r.output });
-  upd(msg);
-  if (!r.stopped && state.wf === w) w.tests = { cmd, ok: r.code === 0, code: r.code, output: r.output.slice(-3000) };
-  return alive(tok, w, r.stopped ? { status: 'stopped' } : null);
-}
-function setTestCommand(command) {
-  const cmd = str(command).slice(0, 500);
-  if (cmd) state.tests[state.project] = cmd; else delete state.tests[state.project];
-  save();
-  emit({ t: 'tests', tests: testsView() });
 }
 
 // ---------------------------------------------------------------------------
@@ -1691,7 +1590,6 @@ async function finishWf(w) {
     ...(files.length ? { files, message: commitMessage(w), target } : {}),
     ...(undo ? { undo, undoFiles: w.files.map((f) => f.path) } : {}),
     ...(w.open && w.open.length ? { open: w.open } : {}),
-    ...(w.tests ? { tests: { cmd: w.tests.cmd, ok: w.tests.ok, code: w.tests.code } } : {}),
   }).id;
 }
 
@@ -1790,7 +1688,6 @@ async function onMessage(text, to, images = []) {
     const m = [...state.messages].reverse().find((x) => x.kind === 'agent' && x.agent === a && x.status === 'running');
     if (to.includes(a) || (m && m.auto)) kills.push(killAgent(a));
   }
-  kills.push(killTest());
   await Promise.all(kills);
   // Nechaj prerušené kroky dokončiť ich stav (halted).
   await new Promise((r) => setTimeout(r, 0));
@@ -1916,7 +1813,7 @@ function onDecision(body) {
 async function onStop() {
   stopAuto();
   const any = anyBusy();
-  await Promise.all([...AGENTS.map(killAgent), killTest()]);
+  await Promise.all(AGENTS.map(killAgent));
   if (state.wf && !state.wf.waiting && state.wf.step !== 'done') { state.wf.halted = true; emitWf(); }
   if (any) sys('stopped');
   save();
@@ -2015,7 +1912,7 @@ async function setProject(p) {
   if (state.messages.length) return switchChat(emptyChat(abs));
   state.project = abs;
   state.sessions = { cl: null, cx: null };
-  emit({ t: 'project', project: abs, projectLabel: tilde(abs), tests: testsView() });
+  emit({ t: 'project', project: abs, projectLabel: tilde(abs) });
   save();
   return null;
 }
@@ -2342,10 +2239,6 @@ async function handler(req, res) {
         running[m.agent].arm();
         return send(res, 200, { ok: true });
       }
-      if (p === '/api/testcmd') {
-        setTestCommand(body.command);
-        return send(res, 200, { ok: true, tests: testsView() });
-      }
       if (p === '/api/terminal') {
         const err = await openTerminal();
         return err ? send(res, 400, { error: err }) : send(res, 200, { ok: true });
@@ -2385,7 +2278,6 @@ function killRunning() {
     const run = running[a];
     if (run) { try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { /* už skončil */ } }
   }
-  if (testRun) { try { process.kill(-testRun.proc.pid, 'SIGTERM'); } catch { /* už skončil */ } }
 }
 function shutdown() {
   killRunning();
