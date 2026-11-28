@@ -44,8 +44,8 @@ DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-clic
 2. **Write what you want** – to one agent or both. It is an ordinary chat.
 3. **Implement, or ask for a review** – there are two buttons under an answer. **Implement** writes the code right away, and you can ask for a code check afterwards. **Ask to review** sends it to the other agent and continues like this:
 4. **Decide** – the agents discuss disputed points for at most 3 rounds. If they do not agree, you choose or write your own solution.
-5. **Choose who writes the code** – the other one checks the changes. Problems get fixed, and if something is unclear, the agent asks you. If no file was changed, you can reply and the implementation runs again.
-6. **Commit** – at the end you can view the changes and commit them right from DUO, with or without a push.
+5. **Choose who writes the code** – the other one checks the changes. Problems get fixed and the fixes are checked once more. If the implementing agent has a question, DUO waits for your answer. If no file was changed, you can reply and the implementation runs again.
+6. **Commit or revert** – at the end you can view the changes and commit them right from DUO (with or without a push), or revert them. Findings that stayed open are listed there too.
 
 When choosing the implementer you can add a note. After **Done** the agents start the next message with a clean memory to save tokens; you can switch that off on the card.
 
@@ -53,12 +53,16 @@ When choosing the implementer you can add a note. After **Done** the agents star
 
 - **DUO gives edit permission only to the implementing agent,** and only while implementing and fixing. Permissions of your own in the Claude Code or project settings apply on top.
 - **Keep your project in git,** so you can check and revert the changes.
-- **Stop** works at any time. A message during an automatic step stops it too.
+- **Stop** works at any time. A message during an automatic step stops it too. **Continue** finishes a stopped workflow.
+- **Adding to the task:** while DUO waits or the workflow is stopped, tick the box above the input. The agents get the message in the next steps.
+- **Tests:** set a command in the project panel (e.g. `npm test`). DUO runs it after implementation and after fixes. It runs without a sandbox, with your permissions.
+- **Silent agent:** after 10 minutes without activity you choose to wait or to stop it.
+- **Revert changes** works in git, until you commit and while the files have not changed since. Files ignored by git are not backed up.
 - **History:** **+** starts a new chat and keeps the old one. Find it under the clock button at the top left, where you can also delete it.
 - **Every chat belongs to one project.** Changing the project starts a new chat.
 - **Notifications:** when an agent finishes or waits for you and DUO is not in front, macOS notifies you.
 - **Usage:** each answer shows how many tokens it took.
-- **Files and changes:** the button at the top right opens the project tree and uncommitted git changes. Read only.
+- **Files and changes:** the button at the top right opens the project tree and uncommitted git changes. The tree and the changes are read only.
 - **Terminal:** the `>_` icon next to the path opens it in the project folder.
 - **Screenshots** go into a message with `Cmd+V`.
 - **Language and look:** Slovak or English, light or dark mode.
@@ -80,6 +84,8 @@ When choosing the implementer you can add a note. After **Done** the agents star
 | `DUO_PORT` | port (default `4545`) |
 | `DUO_HOME` | data folder (default `data/`) |
 | `DUO_NO_OPEN` | do not open the browser |
+| `DUO_IDLE_MS` | silence before the agent warning (default 10 minutes) |
+| `DUO_TEST_MS` | time limit of the project tests (default 10 minutes) |
 | `CHROME` | path to Chrome for tests and screenshots |
 
 - `server.js` – server, running the agents, workflow control

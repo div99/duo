@@ -140,6 +140,33 @@ textarea:focus-visible{outline:none}
 .donecard .fresh{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute);margin-top:10px;cursor:pointer}
 .donecard .fresh input{width:16px;height:16px;margin:0;flex:none;accent-color:var(--ink)}
 .donecard .dh:last-child,.donecard .note:last-child{margin-bottom:0}
+.flowbar{max-width:760px;margin:0 auto 8px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;color:var(--mute)}
+.flowbar[hidden]{display:none}
+.flowbar label{display:flex;gap:8px;align-items:center;cursor:pointer}
+.flowbar input{width:16px;height:16px;margin:0;flex:none;accent-color:var(--ink)}
+.flowbar button,.idle button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 14px;min-height:36px;transition:border-color .15s}
+.flowbar button:hover,.idle button:hover{border-color:var(--ink)}
+.flowbar button.pri{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.flowbar button:disabled{opacity:.5;cursor:default}
+.idle{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--side)}
+.idle span{margin-right:auto}
+.testrun{border:1px solid var(--line);border-radius:14px;padding:10px 14px;background:var(--side);font-size:14px;animation:in .22s}
+.testrun .hd{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}
+.testrun code{font:12px "Geist Mono",ui-monospace,Menlo,monospace;color:var(--mute);overflow-wrap:anywhere}
+.testrun .res{color:var(--mute)}
+.testrun.fail .res{color:var(--no)}
+.testrun summary{cursor:pointer;font-size:13px;color:var(--mute);margin-top:6px}
+.testrun pre{margin:6px 0 0;font:12px/1.6 "Geist Mono",ui-monospace,Menlo,monospace;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 12px;max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.testrow{padding:8px 12px;border-bottom:1px solid var(--line);font-size:13px;color:var(--mute)}
+.testrow div{display:flex;gap:8px;margin:4px 0}
+.testrow input{flex:1;min-width:0;font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:6px 10px;background:var(--bg);color:var(--ink);outline:none;transition:border-color .15s}
+.testrow input:focus,.testrow input:focus-visible{outline:none;border-color:var(--mute)}
+.testrow button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:4px 12px;font-size:13px;white-space:nowrap}
+.testrow button[hidden]{display:none}
+.testrow small{font-size:12px}
+.donecard .open{margin:0 0 10px}
+.donecard .open>b{display:block;font-size:13px;margin-bottom:6px}
+.donecard .tfail{color:var(--no)}
 .notein{width:100%;font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-top:10px;background:var(--bg);color:var(--ink);outline:none;transition:border-color .15s}
 .notein:focus,.notein:focus-visible{outline:none;border-color:var(--mute)}
 .notein:disabled{color:var(--mute)}
@@ -295,6 +322,7 @@ textarea:focus-visible{outline:none}
 </header>
 <main class="thread" id="thread" aria-live="polite"><div class="col" id="col"></div></main>
 <footer class="comp">
+  <div class="flowbar" id="flowbar" hidden></div>
   <div class="box">
     <div class="att" id="att" hidden></div>
     <div class="boxrow">
@@ -314,6 +342,7 @@ textarea:focus-visible{outline:none}
 <div class="shade2" id="shade2" hidden></div>
 <aside class="files" id="files" hidden>
   <div class="hh"><b id="filesTitle">Projekt</b><span class="fname" id="filesName"></span><button class="thm" id="filesReload" type="button"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.4 8a5.4 5.4 0 1 1-1.7-3.9M13.5 2v2.7h-2.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button class="thm" id="filesClose" type="button"><svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg></button></div>
+  <div class="testrow"><label for="testcmd" id="testLbl"></label><div><input id="testcmd" type="text" spellcheck="false" autocomplete="off"><button type="button" id="testUse" hidden></button></div><small id="testHint"></small></div>
   <div class="tree" id="tree"></div>
   <div class="split" id="split" hidden><div class="dname" id="dname"></div><div class="dcode" id="dcode"></div></div>
 </aside>
@@ -340,7 +369,13 @@ const I18N = {
     message: 'Správa', placeholder: 'Napíš správu…', send: 'Odoslať',
     intro: 'Vyber agenta ikonou dole a napíš, čo chceš urobiť.', notFound: 'nenájdené', working: 'pracuje',
     stepsLabel: (n) => `${n} ${plSk(n, 'krok', 'kroky', 'krokov')} · zobraziť`,
-    stop: 'Zastaviť', stoppedNote: 'Zastavené.', invalidNote: 'Odpoveď nemala platný výsledok. Automatický postup sa zastavil – pokračuj správou.',
+    stop: 'Zastaviť', stoppedNote: 'Zastavené.', invalidNote: 'Odpoveď nemala platný výsledok. Automatický postup sa zastavil.',
+    stoppedFlow: 'Postup sa zastavil.', resume: 'Pokračovať', noteToggle: 'Pridať správu k zadaniu postupu', noteTo: 'k zadaniu postupu',
+    idleText: (n) => `Agent sa ${n} min. neozval.`, wait: 'Počkať', nIdle: (a) => `${N[a]} sa dlho neozval`, endFlow: 'Ukončiť postup',
+    testTitle: 'Testy (DUO)', testRunning: 'bežia…', testOk: 'prešli', testStopped: 'zastavené', testFail: (c) => (c === 'timeout' ? 'prekročili časový limit' : `zlyhali (kód ${c})`), testOutput: 'Výstup',
+    testsLabel: 'Testy po zmene', testsPlaceholder: 'napr. npm test', testsUse: (c) => `Použiť ${c}`, testsHint: 'DUO príkaz spustí po programovaní a po opravách. Prázdne = netestuje.',
+    noFindings: 'Bez nálezov.', openTitle: 'Otvorené nálezy', openWhy: { skipped: 'preskočené', unfixed: 'neopravené' },
+    undo: 'Vrátiť zmeny', undoConfirm: (f) => `Vrátiť tieto súbory do stavu pred úlohou?\n\n${f}`, undone: 'Zmeny vrátené', undoKept: (f) => `Ponechané bez zmeny: ${f}`,
     reviewBtn: (r) => (r === 'cx' ? 'Dať posúdiť Codexu' : 'Dať posúdiť Claudovi'), implementBtn: 'Implementovať',
     checkBtn: (r) => (r === 'cx' ? 'Skontrolovať Codexom' : 'Skontrolovať Claudom'),
     nFiles: (n) => `${n} ${plSk(n, 'súbor', 'súbory', 'súborov')}`, showChanges: 'Zobraziť zmeny', commitOpen: 'Komitnúť…', commit: 'Komitnúť', cancel: 'Zrušiť', commitLabel: 'Správa komitu',
@@ -350,13 +385,13 @@ const I18N = {
     nWaiting: 'DUO čaká na tvoje rozhodnutie', nDone: 'Hotovo', nReply: (a) => `${N[a]} odpovedal`, nError: (a) => `${N[a]} skončil s chybou`,
     copy: 'Kopírovať', copied: 'Skopírované', removeImage: 'Odstrániť obrázok', image: 'Obrázok',
     tok: (i, o) => `vstup ${i} · výstup ${o}`, tokTitle: (i, c, o) => `Spotrebované tokeny: vstup ${i} (z toho z cache ${c}), výstup ${o}`,
-    unchanged: (a) => `${N[a]} nezmenil žiadny súbor.`, unchangedHint: 'Odpovedz mu a programovanie sa spustí znova.', replyHint: 'Napíš odpoveď…', reviewAnyway: 'Skontrolovať aj tak', endNoChange: 'Ukončiť bez zmien',
+    noChange: (a) => `${N[a]} nezmenil žiadny súbor.`, unchangedHint: 'Odpovedz mu a programovanie sa spustí znova.', replyHint: 'Napíš odpoveď…', reviewAnyway: 'Skontrolovať aj tak', endNoChange: 'Ukončiť bez zmien',
     asks: (a) => `${N[a]} sa pýta:`, ownAnswer: 'Alebo odpovedz vlastnými slovami…', ownDecision: 'Alebo napíš vlastné rozhodnutie…',
     summary: (n) => `Po 3 kolách ${plSk(n, 'zostal', 'zostali', 'zostalo')} ${n} ${plSk(n, 'bod', 'body', 'bodov')} bez zhody.`, decide: 'Rozhodni:', point: 'Bod',
     asAgent: (a) => (a === 'cl' ? 'Podľa Clauda' : 'Podľa Codexu'),
     whoImplements: 'Kto bude implementovať?', implements: (a) => `Implementuje ${N[a]}`,
     lightMode: 'Svetlý režim', darkMode: 'Tmavý režim', toLight: 'Prepnúť na svetlý režim', toDark: 'Prepnúť na tmavý režim',
-    role: { author: 'Autor', reviewer: 'Posudzovateľ', discussion: 'Diskusia', implementing: 'Implementuje', codeReviewer: 'Code reviewer', triaging: 'Posudzuje nálezy', fixing: 'Opravuje' },
+    role: { author: 'Autor', reviewer: 'Posudzovateľ', discussion: 'Diskusia', implementing: 'Implementuje', codeReviewer: 'Code reviewer', triaging: 'Posudzuje nálezy', fixing: 'Opravuje', rechecking: 'Kontrola opráv' },
     act: { working: 'Pracuje…', reading: 'Číta súbor…', searching: 'Hľadá v projekte…', running: 'Spúšťa príkaz…', testing: 'Spúšťa testy…', editing: 'Upravuje súbor…', creating: 'Vytvára súbor…', readingWeb: 'Číta stránku…', searchingWeb: 'Hľadá na webe…', planning: 'Plánuje kroky…', delegating: 'Deleguje úlohu…', fixingFormat: 'Opravuje formát odpovede…' },
     chip: { ok: 'zhoda', no: 'nezhoda', 'sev:high': 'vysoká', 'sev:medium': 'stredná', 'sev:low': 'nízka', 'tri:fix': 'opraviť', 'tri:skip': 'preskočiť', 'tri:ask': 'opýtať sa' },
     triTitle: { 'tri:fix': 'Opravím', 'tri:skip': 'Preskočím', 'tri:ask': 'Otázka' },
@@ -367,7 +402,7 @@ const I18N = {
       agreeAfter: (p) => `Zhoda na všetkých bodoch po ${p.r} ${plSk(p.r, 'kole', 'kolách', 'kolách')}`,
       permission: (p) => `${N[p.a]} dostal povolenie upravovať súbory`,
       toReviewer: (p) => `${N[p.a]} prepnutý do roly code reviewer`,
-      done: () => 'Hotovo', stopped: () => 'Zastavené', endedNoChange: () => 'Postup ukončený bez zmien', freshMemory: () => 'Agenti začali s čistou pamäťou',
+      done: () => 'Hotovo', stopped: () => 'Zastavené', endedNoChange: () => 'Postup ukončený bez zmien', resumed: () => 'Postup pokračuje', freshMemory: () => 'Agenti začali s čistou pamäťou',
       projectChanged: (p) => `Projekt zmenený na ${p.path}`, internalError: (p) => `Vnútorná chyba: ${p.msg}`,
     },
     err: {
@@ -379,6 +414,7 @@ const I18N = {
       decisionInvalid: 'Rozhodnutie už neplatí.', invalidChoice: 'Neplatná voľba.', cannotReview: 'Túto odpoveď sa nedá posúdiť.', missingText: 'Chýba text alebo príjemca.',
       pickerOpen: 'Okno na výber priečinka je už otvorené.', pickerMacOnly: 'Výber priečinka funguje iba na macOS.', pickerFail: 'Okno na výber priečinka sa nepodarilo otvoriť.',
       folderMissing: 'Priečinok neexistuje.', notFolder: 'Toto nie je priečinok.', noServer: 'Server neodpovedá.',
+      nothingToResume: 'Nie je v čom pokračovať.', noteUnavailable: 'Teraz sa nedá nič pridať k postupu.', nothingToUndo: 'Nie je čo vrátiť.', undoMissing: 'Záloha na vrátenie už neexistuje.', undoHead: 'Od úlohy pribudol alebo sa zmenil komit, zmeny sa nedajú bezpečne vrátiť.', undoChanged: 'Tieto súbory sa po úlohe zmenili, preto sa nič nevrátilo:', undoFail: 'Zmeny sa nepodarilo vrátiť.',
       switching: 'Práve sa prepína chat, skús to znova.', nothingToCommit: 'V týchto súboroch nie je čo komitnúť.', nothingToPush: 'Nie je čo pushnúť.', commitNoMessage: 'Chýba správa komitu.', commitBusy: 'Počkaj, kým agent skončí.', commitFail: 'Komit sa nepodaril.', terminalMacOnly: 'Otvorenie Terminálu funguje iba na macOS.', terminalFail: 'Terminál sa nepodarilo otvoriť.', chatMissing: 'Chat sa nenašiel.',
       imageType: 'Podporované sú obrázky PNG, JPG, GIF a WebP.', imageTooBig: 'Obrázok je väčší ako 10 MB.',
     },
@@ -395,7 +431,13 @@ const I18N = {
     message: 'Message', placeholder: 'Write a message…', send: 'Send',
     intro: 'Pick an agent with the icon below and write what you want to do.', notFound: 'not found', working: 'working',
     stepsLabel: (n) => `${n} ${plEn(n, 'step', 'steps')} · show`,
-    stop: 'Stop', stoppedNote: 'Stopped.', invalidNote: 'The answer had no valid result. The automatic workflow stopped – continue with a message.',
+    stop: 'Stop', stoppedNote: 'Stopped.', invalidNote: 'The answer had no valid result. The automatic workflow stopped.',
+    stoppedFlow: 'The workflow stopped.', resume: 'Continue', noteToggle: 'Add the message to the workflow task', noteTo: 'to the workflow task',
+    idleText: (n) => `No activity from the agent for ${n} min.`, wait: 'Wait', nIdle: (a) => `${N[a]} has been silent for a while`, endFlow: 'End the workflow',
+    testTitle: 'Tests (DUO)', testRunning: 'running…', testOk: 'passed', testStopped: 'stopped', testFail: (c) => (c === 'timeout' ? 'exceeded the time limit' : `failed (exit ${c})`), testOutput: 'Output',
+    testsLabel: 'Tests after changes', testsPlaceholder: 'e.g. npm test', testsUse: (c) => `Use ${c}`, testsHint: 'DUO runs this command after implementation and fixes. Empty = no tests.',
+    noFindings: 'No findings.', openTitle: 'Open findings', openWhy: { skipped: 'skipped', unfixed: 'not fixed' },
+    undo: 'Revert changes', undoConfirm: (f) => `Revert these files to their state before the task?\n\n${f}`, undone: 'Changes reverted', undoKept: (f) => `Left unchanged: ${f}`,
     reviewBtn: (r) => `Ask ${N[r]} to review`, implementBtn: 'Implement',
     checkBtn: (r) => `Ask ${N[r]} to check the code`,
     nFiles: (n) => `${n} ${plEn(n, 'file', 'files')}`, showChanges: 'Show changes', commitOpen: 'Commit…', commit: 'Commit', cancel: 'Cancel', commitLabel: 'Commit message',
@@ -405,13 +447,13 @@ const I18N = {
     nWaiting: 'DUO is waiting for your decision', nDone: 'Done', nReply: (a) => `${N[a]} replied`, nError: (a) => `${N[a]} ended with an error`,
     copy: 'Copy', copied: 'Copied', removeImage: 'Remove image', image: 'Image',
     tok: (i, o) => `in ${i} · out ${o}`, tokTitle: (i, c, o) => `Tokens used: input ${i} (${c} from cache), output ${o}`,
-    unchanged: (a) => `${N[a]} did not change any file.`, unchangedHint: 'Reply and the implementation will run again.', replyHint: 'Write your reply…', reviewAnyway: 'Review anyway', endNoChange: 'End without changes',
+    noChange: (a) => `${N[a]} did not change any file.`, unchangedHint: 'Reply and the implementation will run again.', replyHint: 'Write your reply…', reviewAnyway: 'Review anyway', endNoChange: 'End without changes',
     asks: (a) => `${N[a]} asks:`, ownAnswer: 'Or answer in your own words…', ownDecision: 'Or write your own decision…',
     summary: (n) => `After 3 rounds, ${n} ${plEn(n, 'point is', 'points are')} still disputed.`, decide: 'Decide:', point: 'Point',
     asAgent: (a) => `As ${N[a]} says`,
     whoImplements: 'Who will implement it?', implements: (a) => `${N[a]} implements`,
     lightMode: 'Light mode', darkMode: 'Dark mode', toLight: 'Switch to light mode', toDark: 'Switch to dark mode',
-    role: { author: 'Author', reviewer: 'Reviewer', discussion: 'Discussion', implementing: 'Implementing', codeReviewer: 'Code reviewer', triaging: 'Assessing findings', fixing: 'Fixing' },
+    role: { author: 'Author', reviewer: 'Reviewer', discussion: 'Discussion', implementing: 'Implementing', codeReviewer: 'Code reviewer', triaging: 'Assessing findings', fixing: 'Fixing', rechecking: 'Checking fixes' },
     act: { working: 'Working…', reading: 'Reading a file…', searching: 'Searching the project…', running: 'Running a command…', testing: 'Running tests…', editing: 'Editing a file…', creating: 'Creating a file…', readingWeb: 'Reading a web page…', searchingWeb: 'Searching the web…', planning: 'Planning steps…', delegating: 'Delegating a task…', fixingFormat: 'Fixing the answer format…' },
     chip: { ok: 'agree', no: 'disagree', 'sev:high': 'high', 'sev:medium': 'medium', 'sev:low': 'low', 'tri:fix': 'fix', 'tri:skip': 'skip', 'tri:ask': 'ask' },
     triTitle: { 'tri:fix': 'Will fix', 'tri:skip': 'Will skip', 'tri:ask': 'Question' },
@@ -422,7 +464,7 @@ const I18N = {
       agreeAfter: (p) => `Agreement on all points after ${p.r} ${plEn(p.r, 'round', 'rounds')}`,
       permission: (p) => `${N[p.a]} got permission to edit files`,
       toReviewer: (p) => `${N[p.a]} switched to the code reviewer role`,
-      done: () => 'Done', stopped: () => 'Stopped', endedNoChange: () => 'Workflow ended without changes', freshMemory: () => 'The agents started with a clean memory',
+      done: () => 'Done', stopped: () => 'Stopped', endedNoChange: () => 'Workflow ended without changes', resumed: () => 'The workflow continues', freshMemory: () => 'The agents started with a clean memory',
       projectChanged: (p) => `Project changed to ${p.path}`, internalError: (p) => `Internal error: ${p.msg}`,
     },
     err: {
@@ -434,6 +476,7 @@ const I18N = {
       decisionInvalid: 'This decision is no longer valid.', invalidChoice: 'Invalid choice.', cannotReview: 'This answer cannot be reviewed.', missingText: 'Missing text or recipient.',
       pickerOpen: 'The folder picker is already open.', pickerMacOnly: 'The folder picker works only on macOS.', pickerFail: 'Could not open the folder picker.',
       folderMissing: 'The folder does not exist.', notFolder: 'This is not a folder.', noServer: 'The server does not respond.',
+      nothingToResume: 'There is nothing to continue.', noteUnavailable: 'Nothing can be added to the workflow now.', nothingToUndo: 'There is nothing to revert.', undoMissing: 'The backup for reverting no longer exists.', undoHead: 'A commit was added or changed since the task, the changes cannot be reverted safely.', undoChanged: 'These files changed after the task, so nothing was reverted:', undoFail: 'Could not revert the changes.',
       switching: 'The chat is being switched, try again.', nothingToCommit: 'There is nothing to commit in these files.', nothingToPush: 'There is nothing to push.', commitNoMessage: 'The commit message is missing.', commitBusy: 'Wait until the agent finishes.', commitFail: 'The commit failed.', terminalMacOnly: 'Opening Terminal works only on macOS.', terminalFail: 'Could not open Terminal.', chatMissing: 'The chat was not found.',
       imageType: 'Supported images are PNG, JPG, GIF and WebP.', imageTooBig: 'The image is larger than 10 MB.',
     },
@@ -447,7 +490,7 @@ const sysText = (m) => (m.key && T().sys[m.key] ? T().sys[m.key](m.params || {})
 const errText = (m) => [m.errKey ? fmt(T().err[m.errKey], m.errParams) : '', m.err || ''].filter(Boolean).join('\n\n');
 const SEND_SVG = '<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
-const S = { msgs: new Map(), busy: { cl: false, cx: false }, icons: { cl: null, cx: null }, project: '', projectLabel: '', sel: loadSel(), health: null, att: [], chats: null, chat: '' };
+const S = { msgs: new Map(), busy: { cl: false, cx: false }, tests: null, icons: { cl: null, cx: null }, project: '', projectLabel: '', sel: loadSel(), health: null, att: [], chats: null, chat: '' };
 const openLogs = new Set();
 const els = new Map();
 
@@ -555,12 +598,53 @@ function md(src) {
 // Odstráni blok duo (aj neúplný počas písania).
 const stripDuo = (t) => String(t || '').replace(/```duo[^\n]*\n[\s\S]*?```/g, '').replace(/```duo[\s\S]*$/, '').trim();
 
+const isBusy = () => !!(S.busy.cl || S.busy.cx || S.busy.test);
+// Lišta nad písaním: pokračovanie zastaveného postupu a pridanie správy k zadaniu.
+function renderFlow() {
+  const wf = S.wf || {}, bar = $('flowbar');
+  bar.hidden = !wf.noteable;
+  const h = !wf.noteable ? '' : (wf.resumable ? `<span>${esc(T().stoppedFlow)}</span><button type="button" class="pri" id="resume"${isBusy() ? ' disabled' : ''}>${esc(T().resume)}</button>` : '')
+    + `<label><input type="checkbox" id="noteChk"><span>${esc(T().noteToggle)}</span></label>`;
+  if (bar._h === h) return;
+  const on = $('noteChk') && $('noteChk').checked;
+  bar.innerHTML = h;
+  bar._h = h;
+  if (on && $('noteChk')) $('noteChk').checked = true;
+}
+$('flowbar').addEventListener('click', async (e) => {
+  const b = e.target.closest('#resume');
+  if (!b) return;
+  b.disabled = true;
+  const r = await api('/api/resume');
+  if (!r.ok) { b.disabled = false; alert(r.error); }
+});
+
+// Príkaz na testy otvoreného projektu (panel Projekt).
+function renderTests() {
+  const t = S.tests || { command: '', suggest: '' };
+  const inp = $('testcmd'), use = $('testUse');
+  $('testLbl').textContent = T().testsLabel;
+  $('testHint').textContent = T().testsHint;
+  inp.placeholder = T().testsPlaceholder;
+  if (document.activeElement !== inp || inp.dataset.project !== S.project) inp.value = t.command;
+  inp.dataset.project = S.project || '';
+  use.hidden = !!t.command || !t.suggest;
+  use.textContent = t.suggest ? T().testsUse(t.suggest) : '';
+}
+async function saveTests(command) {
+  const r = await api('/api/testcmd', { command });
+  if (r.ok) { S.tests = r.tests; renderTests(); } else alert(r.error);
+}
+$('testcmd').addEventListener('change', (e) => saveTests(e.target.value));
+$('testcmd').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.target.blur(); });
+$('testUse').addEventListener('click', () => saveTests(S.tests.suggest));
+
 // ---------- horný panel ----------
 // Tlačidlá „Implementovať“ a „Dať posúdiť …“ pod poslednou odpoveďou každého agenta (mimo bežiaceho postupu).
 function reviewableIds() {
   const wf = S.wf || {};
   const ids = new Set();
-  if ((wf.active && !wf.done && !wf.halted) || S.busy.cl || S.busy.cx) return ids;
+  if ((wf.active && !wf.done && !wf.halted) || isBusy()) return ids;
   for (const a of ['cl', 'cx']) {
     let last = null;
     for (const m of S.msgs.values()) if (m.kind === 'agent' && m.agent === a) last = m;
@@ -591,6 +675,7 @@ function refreshReviewButtons() {
 function renderSteps(wf) {
   S.wf = wf;
   refreshReviewButtons();
+  renderFlow();
   const nav = $('steps');
   if (!wf || !wf.active) { nav.innerHTML = ''; return; }
   const STEPS = T().steps;
@@ -722,10 +807,12 @@ function renderAll(messages) {
 
 function upsert(m) {
   const stick = nearBottom();
+  const before = S.msgs.get(m.id);
+  if (m.kind === 'agent' && m.idle && !(before && before.idle)) notify(T().nIdle(m.agent));
   S.msgs.set(m.id, m);
   renderIntro();
   const old = els.get(m.id);
-  if (old && m.kind === 'sys') { const el = build(m); old.replaceWith(el); els.set(m.id, el); }
+  if (old && (m.kind === 'sys' || m.kind === 'test')) { const el = build(m); old.replaceWith(el); els.set(m.id, el); }
   else if (old) update(old, m);
   else { const el = build(m); els.set(m.id, el); col.append(el); }
   refreshReviewButtons();
@@ -735,7 +822,7 @@ function upsert(m) {
 function build(m) {
   let el;
   if (m.kind === 'user') {
-    const to = (m.to || []).map((a) => N[a]).join(' + ');
+    const to = m.note ? T().noteTo : (m.to || []).map((a) => N[a]).join(' + ');
     el = frag(`<div class="msg me"><div class="body"><div class="to">→ ${esc(to)}</div><div class="utxt"></div></div></div>`);
     el.querySelector('.utxt').textContent = m.text;
     if (m.images && m.images.length) {
@@ -753,7 +840,8 @@ function build(m) {
     el.append(copyRow(() => m.text));
     return el;
   }
-  if (m.kind === 'sys' && m.key === 'done' && m.params && (m.params.files || m.params.pending)) return doneCard(m);
+  if (m.kind === 'sys' && m.key === 'done' && m.params && ['files', 'pending', 'undo', 'undone', 'open', 'tests'].some((k) => m.params[k])) return doneCard(m);
+  if (m.kind === 'test') return testRunEl(m);
   if (m.kind === 'sys') { el = frag('<div class="sys"></div>'); el.textContent = sysText(m); return el; }
   if (m.kind === 'agent') {
     el = frag(`<div class="msg">${avatar(m.agent)}<div class="ag"><div class="hd"><b>${N[m.agent]}</b><span class="role"></span><span class="tok" hidden></span></div><button class="act" type="button" aria-expanded="false"><span class="sp" aria-hidden="true"></span><span class="lbl"></span></button><div class="log"></div><div class="txt"></div><div class="xtra"></div></div></div>`);
@@ -767,6 +855,13 @@ function build(m) {
       if (o) openLogs.add(m.id); else openLogs.delete(m.id);
     });
     el._blocks = [];
+    el.querySelector('.xtra').addEventListener('click', async (e) => {
+      const b = e.target.closest('button[data-w]');
+      if (!b) return;
+      b.disabled = true;
+      const r = await (b.dataset.w === 'wait' ? api('/api/wait', { id: agent.id }) : api('/api/stop'));
+      if (!r.ok) b.disabled = false;
+    });
     update(el, m);
     return el;
   }
@@ -803,15 +898,35 @@ function copyRow(getText) {
   return row;
 }
 
+// Testy, ktoré spustilo DUO.
+function testRunEl(m) {
+  const res = m.status === 'running' ? T().testRunning : m.status === 'ok' ? T().testOk : m.status === 'stopped' ? T().testStopped : T().testFail(m.code);
+  const el = frag(`<div class="testrun ${esc(m.status)}"><div class="hd"><b>${esc(T().testTitle)}</b><code>${esc(m.cmd)}</code><span class="res">${esc(res)}</span></div></div>`);
+  if (m.status === 'running') {
+    const stop = frag(`<button class="stop" type="button">${esc(T().stop)}</button>`);
+    stop.addEventListener('click', async () => { stop.disabled = true; await api('/api/stop'); });
+    el.querySelector('.hd').append(stop);
+  } else if (m.output) {
+    const d = frag(`<details><summary>${esc(T().testOutput)}</summary><pre></pre></details>`);
+    d.querySelector('pre').textContent = m.output;
+    el.append(d);
+  }
+  return el;
+}
+
 // „Hotovo“: prehľad zmien, zobrazenie v paneli, komit, push a voľba pamäte agentov.
 const drafts = new Map(); // rozpísaná správa komitu (kľúč = správa; otvorený formulár prežije prekreslenie)
 function doneCard(m) {
-  const { files, commit, message, target, pending, fresh } = m.params;
+  const { files, commit, message, target, pending, fresh, undo, undoFiles, undone, open, tests } = m.params;
   const el = frag('<div class="card donecard"></div>');
   const head = (extra = '') => `<div class="dh"><b>${esc(T().sys.done())}</b>${extra}</div>`;
   const memory = pending ? `<label class="fresh"><input type="checkbox"${fresh ? ' checked' : ''}><span>${esc(T().freshLabel)}</span></label>` : '';
   const sum = (k) => (files || []).reduce((n, f) => n + (f[k] || 0), 0);
   const stats = () => head(`<span>${esc(T().nFiles(files.length))} · <span class="add">+${sum('add')}</span>${sum('del') ? ` <span class="del">-${sum('del')}</span>` : ''}</span>`);
+  // Výsledok testov a nálezy, ktoré ostali otvorené.
+  const report = () => (tests ? `<p class="note${tests.ok ? '' : ' tfail'}">${esc(T().testTitle)}: ${esc(tests.ok ? T().testOk : T().testFail(tests.code))} · <code>${esc(tests.cmd)}</code></p>` : '')
+    + (open ? `<div class="open"><b>${esc(T().openTitle)}</b>${pointsHtml(open.map((o) => ({ id: o.id, title: o.title, text: [T().openWhy[o.why], o.reason].filter(Boolean).join(' – '), chip: 'sev:' + o.severity })))}</div>` : '');
+  const undoBtn = undo ? `<button type="button" data-a="undo">${esc(T().undo)}</button>` : '';
   const showError = (r) => {
     el.querySelector(':scope > .err')?.remove();
     const err = document.createElement('div');
@@ -823,13 +938,18 @@ function doneCard(m) {
     if (commit) {
       const where = commit.pushed ? ` · ${esc(T().pushed(commit.pushed))}` : '';
       el.innerHTML = head(`<span>${esc(T().committed)} <code>${esc(commit.sha)}</code> · ${esc(T().nFiles(commit.count))}${where}</span>`) + `<div class="note">${esc(commit.message)}</div>`
+        + report()
         + (commit.pushError ? `<div class="err">${esc(T().pushFailed)}\n\n${esc(commit.pushError)}</div>` : '')
         + (!commit.pushed && target ? `<p class="note">${esc(T().pushNote(target))}</p><div class="btns"><button type="button" data-a="push">${esc(T().push)}</button></div>` : '') + memory;
       return;
     }
-    if (!files) { el.innerHTML = head() + memory; return; }
+    if (undone) {
+      el.innerHTML = head(`<span>${esc(T().undone)} · ${esc(T().nFiles(undone.count))}</span>`) + (undone.kept.length ? `<p class="note">${esc(T().undoKept(undone.kept.join(', ')))}</p>` : '') + report() + memory;
+      return;
+    }
+    if (!files) { el.innerHTML = head() + report() + (undoBtn ? `<div class="btns">${undoBtn}</div>` : '') + memory; return; }
     if (!drafts.has(m.id)) {
-      el.innerHTML = `${stats()}<div class="btns"><button type="button" data-a="show">${esc(T().showChanges)}</button><button type="button" class="pri" data-a="open">${esc(T().commitOpen)}</button></div>${memory}`;
+      el.innerHTML = `${stats()}${report()}<div class="btns"><button type="button" data-a="show">${esc(T().showChanges)}</button><button type="button" class="pri" data-a="open">${esc(T().commitOpen)}</button>${undoBtn}</div>${memory}`;
       return;
     }
     const rows = files.map((f) => `<div>${esc(f.path)} &nbsp;<span class="add">+${f.add}</span>${f.del ? ` <span class="del">-${f.del}</span>` : ''}</div>`).join('');
@@ -855,6 +975,7 @@ function doneCard(m) {
     else if (a === 'close') { drafts.delete(m.id); draw(); }
     else if (a === 'commit' || a === 'commitpush') run('/api/commit', a === 'commitpush');
     else if (a === 'push') run('/api/push', false);
+    else if (a === 'undo' && confirm(T().undoConfirm(undoFiles.slice(0, 12).join('\n') + (undoFiles.length > 12 ? '\n…' : '')))) run('/api/undo', false);
   });
   el.addEventListener('change', async (e) => {
     if (e.target.type !== 'checkbox') return;
@@ -943,6 +1064,9 @@ function updateAgent(el, m) {
   if (m.err || m.errKey) h += `<div class="err">${esc(errText(m))}</div>`;
   if (m.invalid) h += `<div class="raw">${esc(T().invalidNote)}</div>`;
   if (m.status === 'stopped') h += `<div class="raw">${esc(T().stoppedNote)}</div>`;
+  if (runningNow && m.idle) h += `<div class="idle"><span>${esc(T().idleText(m.idle))}</span><button type="button" data-w="wait">${esc(T().wait)}</button><button type="button" data-w="stop">${esc(T().stop)}</button></div>`;
+  // Kontrola bez nálezov môže byť iba prázdny blok; správa nesmie ostať prázdna.
+  if ((m.role === 'codeReviewer' || m.role === 'rechecking') && m.status === 'done' && !m.invalid && !m.data) h += `<div class="raw">${esc(T().noFindings)}</div>`;
   if (xtra._h !== h) { xtra.innerHTML = h; xtra._h = h; }
 }
 
@@ -968,9 +1092,16 @@ function updateCard(el, m) {
     h = m.picked ? '' : `<button type="button" class="rvbtn" data-v="check">${avatar(m.agent)}${esc(T().checkBtn(m.agent))}</button>`;
   } else if (m.ctype === 'unchanged') {
     const done = !!m.picked;
-    h = `<p><b>${esc(T().unchanged(m.agent))}</b> ${esc(T().unchangedHint)}</p>`;
+    h = `<p><b>${esc(T().noChange(m.agent))}</b> ${esc(T().unchangedHint)}</p>`;
     h += replyHtml('q', T().replyHint, done, m.picked === 'own' ? m.answer : '');
     h += `<div class="btns alt">${m.options.map((o) => `<button type="button" data-v="${o.v}"${done ? ' disabled' : ''}${m.picked === o.v ? ' class="pick"' : ''}>${esc(o.v === 'review' ? T().reviewAnyway : T().endNoChange)}</button>`).join('')}</div>`;
+  } else if (m.ctype === 'blocked') {
+    const done = !!m.picked;
+    const btn = (v, label) => `<button type="button" data-v="${v}"${done ? ' disabled' : ''}${m.picked === v ? ' class="pick"' : ''}>${esc(label)}</button>`;
+    h = `<p><b>${esc(T().asks(m.agent))}</b> ${esc(m.question)}</p>`;
+    if (m.options.length) h += `<div class="btns">${m.options.map((o) => btn(o.v, o.label)).join('')}</div>`;
+    h += replyHtml('q', T().ownAnswer, done, m.picked === 'own' ? m.answer : '');
+    h += `<div class="btns alt">${btn('end', T().endFlow)}</div>`;
   } else if (m.ctype === 'summary') {
     const n = m.n;
     h = `<p><b>${esc(T().summary(n))}</b> ${esc(T().decide)}</p>`;
@@ -1026,7 +1157,7 @@ function updateCard(el, m) {
 const TRASH_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.7 9h6.6l.7-9M6.6 7v4M9.4 7v4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const narrow = matchMedia('(max-width: 800px)');
 // Odchod z chatu zastaví pracujúcich agentov – vtedy sa treba opýtať.
-const leaveOk = () => !(S.busy.cl || S.busy.cx) || confirm(T().busyConfirm);
+const leaveOk = () => !isBusy() || confirm(T().busyConfirm);
 const chatTitle = (c) => c.title || T().untitled;
 
 function chatTime(ts) {
@@ -1304,11 +1435,14 @@ async function send() {
   if (!text && !images.length) return;
   // Povolenie na upozornenia sa v prehliadači dá vyžiadať iba po akcii používateľa.
   if (!appNotify() && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  const chk = $('noteChk');
+  const note = !!(chk && chk.checked);
   ta.value = '';
   S.att = [];
   renderAtt();
   grow();
-  const r = await api('/api/message', { text, to: S.sel, project: S.project, images });
+  const r = await api('/api/message', { text, to: S.sel, project: S.project, images, note });
+  if (r.ok && note && chk.isConnected) chk.checked = false;
   if (!r.ok) { ta.value = text; S.att = images; renderAtt(); grow(); ta.setAttribute('aria-invalid', 'true'); ta.title = r.error; setTimeout(() => { ta.removeAttribute('aria-invalid'); ta.title = ''; }, 3000); }
   ta.focus({ preventScroll: true });
 }
@@ -1319,7 +1453,7 @@ const appNotify = () => window.webkit && window.webkit.messageHandlers && window
 let wasBusy = false, idleTimer = 0;
 function attention() {
   const all = [...S.msgs.values()];
-  const waits = (m) => m.kind === 'card' && (m.ctype === 'summary' ? m.rows.some((r) => !r.picked) : ['decision', 'question', 'unchanged'].includes(m.ctype) && !m.picked);
+  const waits = (m) => m.kind === 'card' && (m.ctype === 'summary' ? m.rows.some((r) => !r.picked) : ['decision', 'question', 'unchanged', 'blocked'].includes(m.ctype) && !m.picked);
   if (S.wf && S.wf.active && !S.wf.done && all.some(waits)) return T().nWaiting;
   let i = all.length - 1;
   while (i >= 0 && !(all[i].kind === 'agent' || (all[i].kind === 'sys' && all[i].key === 'done'))) i--;
@@ -1341,7 +1475,7 @@ function notify(title) {
 // Upozorní až keď agenti naozaj skončili, nie medzi krokmi postupu.
 function watchBusy() {
   clearTimeout(idleTimer);
-  if (S.busy.cl || S.busy.cx) { wasBusy = true; return; }
+  if (isBusy()) { wasBusy = true; return; }
   if (wasBusy) idleTimer = setTimeout(() => { wasBusy = false; notify(attention()); }, 1500);
 }
 
@@ -1353,18 +1487,20 @@ function connect() {
     try { ev = JSON.parse(e.data); } catch { return; }
     if (ev.t === 'state') {
       S.project = ev.project; S.projectLabel = ev.projectLabel; S.busy = ev.busy; S.icons = ev.icons || S.icons;
-      clearTimeout(idleTimer); wasBusy = !!(ev.busy.cl || ev.busy.cx);
+      clearTimeout(idleTimer); wasBusy = isBusy();
+      S.tests = ev.tests;
       LANG = ev.lang === 'en' ? 'en' : 'sk';
       applyStatic();
       S.chats = ev.chats || null; S.chat = ev.chat || '';
-      renderProject(); renderSteps(ev.wf); renderIcons(); renderAll(ev.messages); renderHist();
+      renderProject(); renderSteps(ev.wf); renderIcons(); renderAll(ev.messages); renderHist(); renderTests();
       $('filesBtn').hidden = !S.chats; refreshFiles();
     } else if (ev.t === 'lang') { if (ev.lang !== LANG) { LANG = ev.lang; relabel(); } }
     else if (ev.t === 'msg') upsert(ev.m);
     else if (ev.t === 'wf') renderSteps(ev.wf);
     else if (ev.t === 'chats') { S.chats = ev.chats; S.chat = ev.chat; renderHist(); }
-    else if (ev.t === 'busy') { S.busy = ev.busy; renderIcons(); refreshReviewButtons(); refreshFiles(); watchBusy(); }
-    else if (ev.t === 'project') { S.project = ev.project; S.projectLabel = ev.projectLabel; renderProject(); refreshFiles(); }
+    else if (ev.t === 'busy') { S.busy = ev.busy; renderIcons(); refreshReviewButtons(); renderFlow(); refreshFiles(); watchBusy(); }
+    else if (ev.t === 'tests') { S.tests = ev.tests; renderTests(); }
+    else if (ev.t === 'project') { S.project = ev.project; S.projectLabel = ev.projectLabel; S.tests = ev.tests; renderProject(); refreshFiles(); renderTests(); }
     else if (ev.t === 'icons') { S.icons = ev.icons; renderIcons(); for (const [id, m] of S.msgs) { const el = els.get(id); if (el && (m.kind === 'agent' || m.kind === 'card')) { const n = build(m); el.replaceWith(n); els.set(id, n); } } }
   };
 }
@@ -1427,6 +1563,7 @@ function relabel() {
   renderIcons();
   renderSteps(S.wf);
   renderHist();
+  renderTests();
   if (filesOpen()) renderFiles();
   const top = thread.scrollTop;
   renderAll([...S.msgs.values()]);

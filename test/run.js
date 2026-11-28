@@ -548,7 +548,7 @@ async function setProject() {
     await waitFor((s) => s.busy.cl, 4000, 'beží');
     eq((await post('/api/open', { id: second })).status, 200, 'prepnutie');
     const s = await state();
-    eq([s.chat, s.busy, s.messages.length], [second, { cl: false, cx: false }, 2], 'druhý chat bez cudzích správ');
+    eq([s.chat, s.busy, s.messages.length], [second, { cl: false, cx: false, test: false }, 2], 'druhý chat bez cudzích správ');
     await sleep(600);
     eq((await state()).messages.length, 2, 'ani neskôr nič nepribudne');
     const old = readJson('chats', first + '.json').messages;
@@ -727,7 +727,7 @@ async function setProject() {
     await reviewBy('cx');
     const s = await waitFor((s) => idle(s) && lastCard(s, 'decision') && s, 8000, 'karta');
     await decide({ id: lastCard(s, 'decision').id, value: 'cl' });
-    return waitFor((s) => idle(s) && lastCard(s, 'unchanged') && s, 8000, 'karta bez zmien');
+    return waitFor((s) => idle(s) && (lastCard(s, 'unchanged') || lastCard(s, 'blocked')) && s, 8000, 'karta bez zmien alebo otázka');
   }
 
   await test('Bez zmeny súborov sa kontrola nespustí; odpoveď spustí programovanie znova', async () => {
@@ -1011,6 +1011,251 @@ async function setProject() {
     const cs = calls().slice(before);
     assert(['implement', 'codereview'].every((role) => cs.find((c) => c.role === role).prompt.includes('POZNAMKA-ZAOKRUHLI')), 'programátor aj kontrolór');
     eq((await state()).messages.find((m) => m.id === lastCard(s, 'decision').id).note, 'POZNAMKA-ZAOKRUHLI', 'karta si ju pamätá');
+  });
+
+  // ---------- otázka programátora, pokračovanie, poznámky, testy, vrátenie ----------
+  const donePill = (s) => s.messages.filter((m) => m.key === 'done').pop();
+  const read = (p) => fs.readFileSync(p, 'utf8');
+
+  await test('Otázka programátora sa nestratí, aj keď popritom niečo zmenil', async () => {
+    ctrl({ scenario: 'ask' });
+    let s = await toImplement('otazka1');
+    const before = calls().length;
+    // toImplement čaká na kartu „bez zmien“; tu sa zmenil súbor, preto čakáme na otázku.
+    const card = lastCard(s, 'blocked');
+    eq([card.question, card.options.map((o) => o.label), s.wf.noteable, s.wf.resumable], ['Ktorý formát?', ['CSV', 'JSON'], true, false], 'karta s otázkou');
+    assert(!s.messages.some((m) => m.role === 'codeReviewer' || m.key === 'done'), 'postup nepokračuje bez odpovede');
+    eq((await decide({ id: card.id, value: 'own', text: ' ' })).status, 409, 'prázdna odpoveď');
+    eq((await decide({ id: card.id, value: 'own', text: 'ODPOVED: CSV' })).status, 200, 'odpoveď');
+    s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'kontrola po dokončení');
+    const again = calls()[before];
+    assert(again.write && again.prompt.includes('ODPOVED: CSV') && again.prompt.includes('Ktorý formát?') && again.prompt.includes('už raz bežal') && again.sid, 'ten istý krok pokračuje s odpoveďou');
+    eq(calls().slice(before).map((c) => c.role), ['implement', 'codereview', 'triage'], 'poradie');
+    await decide({ id: lastCard(s, 'question').id, value: '0' });
+    s = await waitFor((s) => idle(s) && s.wf.done && s, 8000, 'hotovo');
+    eq(donePill(s).params.files.map((f) => f.path), ['impl.txt'], 'zmeny oboch pokusov');
+  });
+
+  await test('Otázka pri opravách pozastaví postup; dá sa aj ukončiť', async () => {
+    ctrl({ scenario: 'askfix' });
+    let r = await toDone('otazka2');
+    await decide({ id: lastCard(r.s, 'offer').id, value: 'check' });
+    let s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'otázka z triedenia');
+    await decide({ id: lastCard(s, 'question').id, value: '0' });
+    s = await waitFor((s) => idle(s) && lastCard(s, 'blocked') && s, 8000, 'otázka pri opravách');
+    eq([lastCard(s, 'blocked').phase, s.wf.done], ['fix', false], 'čaká');
+    await decide({ id: lastCard(s, 'blocked').id, value: 'end' });
+    s = await waitFor((s) => idle(s) && s.wf.done && s, 8000, 'ukončené s kartou Hotovo');
+    assert(donePill(s).params.files.length === 1 && donePill(s).params.undo, 'zmeny sa dajú komitnúť alebo vrátiť');
+  });
+
+  await test('Programátor bez bloku so stavom: jedna opravná výzva, potom sa pokračuje', async () => {
+    ctrl({ scenario: 'noblock' });
+    const before = calls().length;
+    const r = await toDone('bezbloku');
+    eq(calls().slice(before).map((c) => c.role), ['author', 'implement', 'repair'], 'poradie');
+    eq(r.s.messages.find((m) => m.role === 'implementing').invalid, false, 'bez chyby');
+  });
+
+  await test('Zastavený postup sa dá dokončiť a vidí zmeny z oboch pokusov', async () => {
+    ctrl({ scenario: 'agree', delay: 400, touch: ['prvy.txt'] });
+    await post('/api/new');
+    const proj = path.join(TMP, 'pokracuj');
+    fs.mkdirSync(proj, { recursive: true });
+    const git = (...a) => execFileSync('git', a, { cwd: proj }).toString();
+    git('init', '-q'); git('config', 'user.name', 't'); git('config', 'user.email', 't@t'); git('config', 'commit.gpgsign', 'false');
+    fs.writeFileSync(path.join(proj, 'a.txt'), 'a\n'); git('add', '.'); git('commit', '-qm', 'init');
+    await post('/api/project', { path: proj });
+    await msg('Úloha.', ['cl']);
+    let s = await waitFor(done(1), 8000, 'návrh');
+    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
+    // Prvý pokus zapíše súbor a potom ho zastavíme.
+    await waitFor((s) => s.busy.cl && fs.existsSync(path.join(proj, 'prvy.txt')), 8000, 'beží');
+    await post('/api/stop');
+    s = await waitFor((s) => idle(s) && s.wf.resumable && s, 8000, 'zastavený');
+    await stopServer(server);
+    server = await startServer();
+    eq((await state()).wf.resumable, true, 'aj po reštarte');
+    ctrl({ scenario: 'agree', touch: ['druhy.txt'] });
+    const before = calls().length;
+    eq((await post('/api/resume')).status, 200, 'pokračovať');
+    eq((await post('/api/resume')).status, 409, 'druhýkrát nie');
+    s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'hotovo');
+    assert(calls()[before].write && calls()[before].prompt.includes('už raz bežal'), 'programátor vie, že pokračuje');
+    eq(donePill(s).params.files.map((f) => f.path).sort(), ['druhy.txt', 'prvy.txt'], 'súbory z oboch pokusov');
+    assert(s.messages.some((m) => m.key === 'resumed'), 'hlásenie');
+    eq((await post('/api/resume')).status, 409, 'hotový postup');
+  });
+
+  await test('Zastavené posúdenie pokračuje; pridaná správa ide do zadania', async () => {
+    ctrl({ scenario: 'agree', delay: 800 });
+    await post('/api/new');
+    await msg('Úloha.', ['cl']);
+    await waitFor(done(1), 8000, 'návrh');
+    eq((await post('/api/message', { text: 'x', to: [], note: true })).status, 409, 'bez postupu sa nedá');
+    await reviewBy('cx');
+    await waitFor((s) => s.busy.cx, 4000, 'posudzuje');
+    await post('/api/stop');
+    await waitFor((s) => idle(s) && s.wf.resumable, 4000, 'zastavené');
+    ctrl({ scenario: 'agree' });
+    const before = calls().length;
+    eq((await post('/api/message', { text: 'POZNAMKA-PRED', to: ['cl'], note: true })).status, 200, 'poznámka');
+    eq(calls().length, before, 'poznámka nevolá agenta');
+    await post('/api/resume');
+    let s = await waitFor((s) => idle(s) && lastCard(s, 'decision') && s, 8000, 'karta rozhodnutia');
+    assert(calls()[before].role === 'review' && calls()[before].prompt.includes('POZNAMKA-PRED'), 'posudzovateľ ju vidí');
+    eq((await post('/api/message', { text: 'POZNAMKA-KARTA', to: [], note: true })).status, 200, 'počas karty');
+    eq(lastCard(await state(), 'decision').picked, null, 'karta ostáva platná');
+    const n = calls().length;
+    await decide({ id: lastCard(s, 'decision').id, value: 'cl' });
+    s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'otázka');
+    assert(['implement', 'codereview', 'triage'].every((role) => calls().slice(n).find((c) => c.role === role).prompt.includes('POZNAMKA-KARTA')), 'ďalšie kroky ju vidia');
+    await decide({ id: lastCard(s, 'question').id, value: '0' });
+    await waitFor((s) => idle(s) && s.wf.done, 8000, 'hotovo');
+    const roles = calls().slice(n).map((c) => `${c.role}:${c.write}`);
+    eq(roles, ['implement:true', 'codereview:false', 'triage:false', 'fix:true', 'recheck:false'], 'po opravách jedna kontrola');
+    assert(calls().slice(n).find((c) => c.role === 'fix').prompt.includes('POZNAMKA-KARTA'), 'aj opravy');
+  });
+
+  await test('Neopravený a preskočený závažný nález sa ukáže na „Hotovo“', async () => {
+    for (const [scenario, name, calledRecheck] of [['unfixed', 'otvorene1', true], ['nofix', 'otvorene2', false]]) {
+      ctrl({ scenario });
+      const r = await toDone(name);
+      const before = calls().length;
+      await decide({ id: lastCard(r.s, 'offer').id, value: 'check' });
+      let s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'otázka');
+      await decide({ id: lastCard(s, 'question').id, value: '0' });
+      s = await waitFor((s) => idle(s) && s.wf.done && s, 8000, 'hotovo');
+      eq(donePill(s).params.open.map((o) => `${o.id}:${o.why}:${o.severity}`), ['F1:unfixed:high'], scenario);
+      eq(calls().slice(before).some((c) => c.role === 'recheck'), calledRecheck, scenario + ' kontrola opráv');
+    }
+    // Preskočený závažný nález nezmizne potichu.
+    ctrl({ scenario: 'skiphigh' });
+    const r = await toDone('otvorene3');
+    await decide({ id: lastCard(r.s, 'offer').id, value: 'check' });
+    const s = await waitFor((s) => idle(s) && s.wf.done && donePill(s).params.open && s, 8000, 'hotovo');
+    eq(donePill(s).params.open.map((o) => [o.id, o.why, o.reason]), [['F1', 'skipped', 'Nie je to chyba.']], 'preskočený');
+    ctrl({ scenario: 'agree' });
+  });
+
+  await test('Testy projektu spúšťa DUO a výsledok dostane kontrolór', async () => {
+    ctrl({ scenario: 'agree' });
+    const proj = path.join(TMP, 'testy1');
+    fs.mkdirSync(proj, { recursive: true });
+    await post('/api/new');
+    await post('/api/project', { path: proj });
+    fs.writeFileSync(path.join(proj, 'package.json'), '{"scripts":{"test":"node t.js"}}');
+    await post('/api/project', { path: TMP });
+    await post('/api/project', { path: proj });
+    eq((await state()).tests, { command: '', suggest: 'npm test' }, 'návrh príkazu');
+    eq((await post('/api/testcmd', { command: ' echo VYSTUP-TESTU $DUO_PORT; exit 3 ' })).status, 200, 'uloženie');
+    await stopServer(server);
+    server = await startServer();
+    eq((await state()).tests.command, 'echo VYSTUP-TESTU $DUO_PORT; exit 3', 'pamätá sa pre projekt');
+    const git = (...a) => execFileSync('git', a, { cwd: proj }).toString();
+    git('init', '-q'); git('config', 'user.name', 't'); git('config', 'user.email', 't@t'); git('config', 'commit.gpgsign', 'false');
+    git('add', '.'); git('commit', '-qm', 'init');
+    await msg('Úloha.', ['cl']);
+    let s = await waitFor(done(1), 8000, 'návrh');
+    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
+    s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'hotovo');
+    const t = s.messages.find((m) => m.kind === 'test');
+    eq([t.status, t.code, t.output], ['fail', 3, 'VYSTUP-TESTU'], 'výsledok (bez premenných DUO)');
+    eq([donePill(s).params.tests.ok, donePill(s).params.tests.code], [false, 3], 'na karte Hotovo');
+    const before = calls().length;
+    await decide({ id: lastCard(s, 'offer').id, value: 'check' });
+    await waitFor((s) => idle(s) && lastCard(s, 'question'), 8000, 'kontrola');
+    const cr = calls()[before].prompt;
+    assert(cr.includes('VYSTUP-TESTU') && cr.includes('ZLYHALI (3)'), 'kontrolór dostal výsledok');
+    // Dlhý test sa dá zastaviť a postup potom dokončiť.
+    await post('/api/testcmd', { command: 'sleep 20' });
+    await post('/api/new');
+    await msg('Úloha 2.', ['cl']);
+    s = await waitFor(done(1), 8000, 'návrh');
+    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
+    await waitFor((s) => s.busy.test, 8000, 'test beží');
+    eq((await post('/api/commit', { id: 'm0', message: 'x' })).status, 409, 'počas testu nie');
+    await post('/api/stop');
+    s = await waitFor((s) => !s.busy.test && s.wf.resumable && s, 8000, 'zastavené');
+    eq(s.messages.filter((m) => m.kind === 'test').pop().status, 'stopped', 'test zastavený');
+    await post('/api/testcmd', { command: 'true' });
+    const n = calls().length;
+    await post('/api/resume');
+    s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'dokončené');
+    eq([calls().length, donePill(s).params.tests.ok], [n, true], 'bez nového programovania');
+    await post('/api/testcmd', { command: '' });
+    eq((await state()).tests.command, '', 'vypnuté');
+  });
+
+  await test('Vrátiť zmeny: stav pred úlohou, vlastná práca ostane', async () => {
+    const files = ['cisty.txt', 'rozpracovany.txt', 'moj novy.txt', 'vytvoreny.txt', '.env', '.gitignore'];
+    ctrl({ scenario: 'agree', touch: files });
+    const r = await toDone('vratit', (git, p) => {
+      fs.writeFileSync(path.join(p, 'cisty.txt'), 'čistý\n'); fs.writeFileSync(path.join(p, 'rozpracovany.txt'), 'v1\n');
+      fs.writeFileSync(path.join(p, '.gitignore'), '.env\n'); git('add', '.'); git('commit', '-qm', 'subory');
+      fs.writeFileSync(path.join(p, 'rozpracovany.txt'), 'moja rozpracovaná zmena\n');
+      fs.writeFileSync(path.join(p, 'moj novy.txt'), 'môj nový súbor\n');
+      fs.writeFileSync(path.join(p, '.env'), 'TAJNE\n');
+    });
+    const at = (f) => path.join(r.proj, f);
+    const pill = r.done;
+    assert(pill.params.undo && pill.params.undoFiles.length >= 4, 'ponuka vrátenia');
+    // Súbor zmenený po úlohe: nevráti sa nič.
+    const kept = read(at('cisty.txt'));
+    fs.writeFileSync(at('cisty.txt'), 'upravil som neskôr\n');
+    let res = await post('/api/undo', { id: pill.id });
+    eq([res.status, res.json.error, res.json.detail], [409, 'undoChanged', 'cisty.txt'], 'odmietnuté');
+    assert(read(at('rozpracovany.txt')) !== 'moja rozpracovaná zmena\n', 'nič sa nevrátilo');
+    fs.writeFileSync(at('cisty.txt'), kept);
+    res = await post('/api/undo', { id: pill.id });
+    eq(res.status, 200, 'vrátenie: ' + res.text);
+    eq([read(at('cisty.txt')), read(at('rozpracovany.txt')), read(at('moj novy.txt')), read(at('.gitignore'))], ['čistý\n', 'moja rozpracovaná zmena\n', 'môj nový súbor\n', '.env\n'], 'pôvodný obsah');
+    eq([fs.existsSync(at('vytvoreny.txt')), fs.existsSync(at('.env'))], [false, true], 'nový zmazaný, ignorovaný ponechaný');
+    eq(r.git('status', '--porcelain', '--', 'cisty.txt').trim(), '', 'git bez zmeny');
+    const m = (await state()).messages.find((x) => x.id === pill.id);
+    eq([m.params.undo, m.params.files, m.params.undone.count > 0], [undefined, undefined, true], 'karta po vrátení');
+    eq((await post('/api/undo', { id: pill.id })).status, 409, 'druhýkrát nie');
+    // Po komite sa vrátiť nedá.
+    ctrl({ scenario: 'agree' });
+    const c = await toDone('vratit2');
+    await post('/api/commit', { id: c.done.id, message: 'komit' });
+    eq((await post('/api/undo', { id: c.done.id })).status, 409, 'po komite');
+    eq(fs.readdirSync(path.join(HOME_DIR, 'undo')).filter((n) => n.endsWith('-' + c.done.id)).length, 0, 'bez zálohy');
+  });
+
+  await test('Vrátiť zmeny: po ručnej úprave medzi „Hotovo“ a kontrolou sa už neponúka', async () => {
+    for (const [name, edited] of [['vratit3', true], ['vratit4', false]]) {
+      ctrl({ scenario: 'agree' });
+      const r = await toDone(name);
+      if (edited) fs.appendFileSync(path.join(r.proj, 'impl.txt'), 'moja úprava\n');
+      await decide({ id: lastCard(r.s, 'offer').id, value: 'check' });
+      let s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'otázka');
+      await decide({ id: lastCard(s, 'question').id, value: '0' });
+      s = await waitFor((s) => idle(s) && s.wf.done && s, 8000, 'hotovo');
+      const d = donePill(s);
+      eq(!!d.params.undo, !edited, name);
+      if (!edited) {
+        eq((await post('/api/undo', { id: d.id })).status, 200, 'vrátenie po opravách');
+        eq(fs.existsSync(path.join(r.proj, 'impl.txt')), false, 'nový súbor zmazaný');
+      }
+    }
+  });
+
+  await test('Dlho tichý agent: upozornenie, počkať, zmiznutie po odpovedi', async () => {
+    await stopServer(server);
+    server = await startServer({ DUO_IDLE_MS: '300' });
+    ctrl({ scenario: 'agree', delay: 2500 });
+    await post('/api/new');
+    await msg('Dlhá úloha.', ['cx']);
+    let s = await waitFor((s) => s.messages.find((m) => m.kind === 'agent' && m.idle) && s, 4000, 'upozornenie');
+    const m = s.messages.find((x) => x.kind === 'agent');
+    eq([m.status, (await post('/api/wait', { id: m.id })).status], ['running', 200], 'agent beží ďalej');
+    eq((await state()).messages.find((x) => x.id === m.id).idle, 0, 'po „počkať“ zmizne');
+    s = await waitFor((s) => idle(s) && s, 15000, 'dobehol');
+    eq([s.messages.find((x) => x.id === m.id).idle || 0, (await post('/api/wait', { id: m.id })).status], [0, 409], 'po skončení');
+    ctrl({ scenario: 'agree' });
+    await stopServer(server);
+    server = await startServer();
   });
 
   await test('Chýbajúce CLI → chyba v chate', async () => {

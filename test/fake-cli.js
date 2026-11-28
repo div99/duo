@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 'use strict';
 // Testovacia náhrada za `claude` a `codex`. Vypisuje vzorové JSON udalosti.
-// Prostredie: DUO_FAKE_CTRL (JSON súbor {scenario, delay}) alebo DUO_FAKE_SCENARIO (agree|converge|stuck|invalid),
+// Prostredie: DUO_FAKE_CTRL (JSON súbor {scenario, delay}) alebo DUO_FAKE_SCENARIO
+// (agree|converge|stuck|invalid|cxfail|nochange|ask|askfix|noblock|unfixed|nofix|skiphigh),
 // DUO_FAKE_DELAY (ms), DUO_FAKE_LOG (súbor so záznamom volaní).
 
 const fs = require('fs');
@@ -37,6 +38,7 @@ const role =
   /v roli DISKUSIA|in the role DISCUSSION/.test(prompt) ? 'discuss' :
   /v roli CODE REVIEWER|in the role CODE REVIEWER/.test(prompt) ? 'codereview' :
   /posúdil tvoje zmeny|reviewed your changes/.test(prompt) ? 'triage' :
+  /v roli KONTROLA OPRÁV|in the role FIX CHECK/.test(prompt) ? 'recheck' :
   /Oprav tieto nálezy|odpovedal na tvoje otázky|Fix these findings|answered your questions/.test(prompt) ? 'fix' :
   /v roli IMPLEMENTUJÚCI|in the role IMPLEMENTER/.test(prompt) ? 'implement' : 'free';
 
@@ -56,6 +58,9 @@ const PRETTY = !!ctrl.pretty;
 const L = (sk, en, skPretty) => (EN ? en : PRETTY && skPretty !== undefined ? skPretty : sk);
 
 const duo = (o) => '```duo\n' + JSON.stringify(o) + '\n```';
+// Stav práce programátora.
+const done = '\n\n' + duo({ status: 'done' });
+const ask = () => '\n\n' + duo({ status: 'question', question: L('Ktorý formát?', 'Which format?'), options: ['CSV', 'JSON'] });
 const ids = [...prompt.matchAll(/^- (P\d+) /gm)].map((m) => m[1]);
 
 function answer() {
@@ -85,18 +90,20 @@ function answer() {
     }
     case 'implement':
       // nochange: bez odpovede používateľa sa iba opýta a nič nezmení.
-      if (scenario === 'nochange' && !prompt.includes('ODPOVED')) return { text: L('Môžem obnoviť súbory?', 'May I restore the files?') };
+      if (scenario === 'nochange' && !prompt.includes('ODPOVED')) return { text: L('Môžem obnoviť súbory?', 'May I restore the files?') + done };
       // Náhodný obsah, aby každá implementácia znamenala zmenu.
       // touch: iba prepíše zadané súbory.
       if (write && ctrl.touch) { for (const f of ctrl.touch) fs.writeFileSync(path.join(process.cwd(), f), crypto.randomUUID() + '\n'); }
       else if (write) fs.writeFileSync(path.join(process.cwd(), 'impl.txt'), `riadok 1\nriadok 2 ${crypto.randomUUID()}\n`);
-      return { acts: [['Write', { file_path: path.join(process.cwd(), 'impl.txt') }], ['Bash', { command: 'npm test' }]], text: L('Hotovo. Testy: 3 z 3 prešli.', 'Done. The export streams row by row. Tests: 14 of 14 passed.', 'Hotovo. Export streamuje po riadkoch. Testy: 14 z 14 prešlo.') };
+      // ask: niečo zmení a popritom sa opýta; noblock: zabudne na blok so stavom.
+      return { acts: [['Write', { file_path: path.join(process.cwd(), 'impl.txt') }], ['Bash', { command: 'npm test' }]], text: L('Hotovo. Testy: 3 z 3 prešli.', 'Done. The export streams row by row. Tests: 14 of 14 passed.', 'Hotovo. Export streamuje po riadkoch. Testy: 14 z 14 prešlo.') + (scenario === 'ask' && !prompt.includes('ODPOVED') ? ask() : scenario === 'noblock' ? '' : done) };
     case 'codereview':
       return { acts: [['Bash', { command: 'git status' }], ['Bash', { command: 'git diff' }]], text: L('Našiel som 3 veci:', 'I found 3 things:') + '\n\n' + duo({ findings: [
         { id: 'F1', severity: 'high', file: 'impl.txt', line: 1, title: L('Úvodzovky', 'Quotes in the note field', 'Úvodzovky v poli „poznámka“'), text: L('Chýba escapovanie.', 'A value with ; or a quote breaks the row.', 'Hodnota s ; alebo úvodzovkou rozbije riadok.') },
         { id: 'F2', severity: 'low', file: 'impl.txt', line: 2, title: L('Názov', 'File name', 'Názov súboru'), text: L('Chýba dátum.', 'The date range is missing.', 'Chýba v ňom rozsah dátumov.') },
         { id: 'F3', severity: 'medium', file: '', line: 0, title: 'Limit', text: L('Limit 10 000 riadkov.', 'Limit the export to 10,000 rows.', 'Odporúčam obmedziť export na 10 000 riadkov.') }] }) };
     case 'triage':
+      if (scenario === 'skiphigh') return { text: duo({ triage: ['F1', 'F2', 'F3'].map((id) => ({ id, decision: 'skip', reason: 'Nie je to chyba.' })) }) };
       if (scenario === 'nochange') {
         const same = { decision: 'ask', reason: 'x', question: 'Obnoviť?', options: ['Áno', 'Nie'] };
         return { text: duo({ triage: [{ id: 'F1', ...same }, { id: 'F2', ...same }, { id: 'F3', ...same, question: 'Iná otázka?' }] }) };
@@ -106,9 +113,12 @@ function answer() {
         { id: 'F2', decision: 'skip', reason: L('Názov už má dátum.', 'The name already has the period.', 'Názov už obsahuje obdobie.') },
         { id: 'F3', decision: 'ask', reason: L('V rozpore s dohodou.', 'Conflicts with the agreement – stream without a limit.', 'V rozpore s dohodou – stream bez limitu.'), question: L('Má mať export limit?', 'Codex recommends a 10,000 row limit; we agreed on a stream without a limit. Which one?', 'Codex odporúča limit 10 000 riadkov, dohodli sme sa na streame bez limitu. Ako to má byť?'), options: L(['Bez limitu', 'Limit 10 000'], ['No limit', 'Limit 10,000 rows'], ['Bez limitu', 'Limit 10 000 riadkov']) }] }) };
     case 'fix':
-      if (write) fs.appendFileSync(path.join(process.cwd(), 'impl.txt'), 'oprava\n');
-      return { acts: [['Edit', { file_path: path.join(process.cwd(), 'impl.txt') }]], text: L('Opravené F1. Testy prešli.', 'Fixed F1 (RFC 4180 escaping, test added). Tests: 15 of 15 passed.', 'Opravené F1 (escapovanie podľa RFC 4180, pridaný test). Testy: 15 z 15 prešlo.') };
+      if (write && scenario !== 'nofix') fs.appendFileSync(path.join(process.cwd(), 'impl.txt'), 'oprava\n');
+      return { acts: [['Edit', { file_path: path.join(process.cwd(), 'impl.txt') }]], text: L('Opravené F1. Testy prešli.', 'Fixed F1 (RFC 4180 escaping, test added). Tests: 15 of 15 passed.', 'Opravené F1 (escapovanie podľa RFC 4180, pridaný test). Testy: 15 z 15 prešlo.') + (scenario === 'askfix' && !prompt.includes('ODPOVED') ? ask() : done) };
+    case 'recheck':
+      return { text: duo({ findings: scenario === 'unfixed' ? [{ id: 'F1', severity: 'high', file: 'impl.txt', line: 1, title: L('Úvodzovky', 'Quotes'), text: L('Stále chýba escapovanie.', 'Escaping is still missing.') }] : [] }) };
     case 'repair':
+      if (prompt.includes('"status":')) return { text: scenario === 'noblock' ? L('Stále bez bloku.', 'Still no block.') : duo({ status: 'done' }) };
       return { text: scenario === 'invalid' ? L('Stále bez bloku.', 'Still no block.') : duo({ verdict: 'agree', points: [] }) };
     default:
       return { text: L('Odpoveď na voľnú správu.', 'Answer to a free message.') };

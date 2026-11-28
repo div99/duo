@@ -28,6 +28,14 @@ const imagePath = (id) => path.join(UPLOAD_DIR, id);
 const PUB = path.join(__dirname, 'public');
 const ICON_DIR = path.join(PUB, 'icons');
 const MAX_ROUNDS = 3;
+// Po takomto tichu agenta DUO upozorní; test projektu sa po limite ukončí.
+const IDLE_MS = Number(process.env.DUO_IDLE_MS) || 10 * 60 * 1000;
+const TEST_MS = Number(process.env.DUO_TEST_MS) || 10 * 60 * 1000;
+// Zálohy na „Vrátiť zmeny“: súbory, ktoré mali nekomitnuté zmeny pred zásahom agenta.
+const UNDO_DIR = path.join(DUO_HOME, 'undo');
+const MAX_UNDO_BYTES = 50e6;
+const MAX_UNDO_FILES = 5000;
+const MAX_UNDO_KEPT = 20;
 
 const NAME = { cl: 'Claude', cx: 'Codex' };
 const BIN = { cl: 'claude', cx: 'codex' };
@@ -77,7 +85,8 @@ const emptyChat = (project) => ({ id: crypto.randomBytes(8).toString('hex'), pro
 
 // state = jazyk, počítadlo správ a otvorený chat.
 // fresh: po „Hotovo“ začnú agenti ďalšiu správu s čistou pamäťou.
-let state = { seq: 0, lang: 'sk', fresh: true, ...emptyChat(os.homedir()) };
+// tests: príkaz na testy pre priečinok projektu (spúšťa ho DUO po zmene súborov).
+let state = { seq: 0, lang: 'sk', fresh: true, tests: {}, ...emptyChat(os.homedir()) };
 const LANGS = ['sk', 'en'];
 const lang = () => (state.lang === 'en' ? 'en' : 'sk');
 
@@ -107,7 +116,10 @@ function chatList() {
 
 // Procesy po reštarte servera už nebežia.
 function normalizeChat(c) {
-  for (const m of c.messages) if (m.kind === 'agent' && m.status === 'running') m.status = 'stopped';
+  for (const m of c.messages) {
+    if ((m.kind === 'agent' || m.kind === 'test') && m.status === 'running') m.status = 'stopped';
+    if (m.idle) m.idle = 0;
+  }
   if (c.wf && !c.wf.waiting && c.wf.step !== 'done') c.wf.halted = true;
   const last = c.messages[c.messages.length - 1];
   return {
@@ -146,6 +158,7 @@ function loadState() {
   if (LANGS.includes(s.lang)) state.lang = s.lang;
   if (typeof s.fresh === 'boolean') state.fresh = s.fresh;
   if (typeof s.project === 'string') state.project = s.project;
+  if (s.tests && typeof s.tests === 'object') state.tests = s.tests;
   if (Array.isArray(s.messages)) {
     // Starší formát: jediný chat priamo v state.json. Presunie sa do histórie.
     Object.assign(state, normalizeChat({ ...s, id: state.id, updated: 0 }));
@@ -176,7 +189,7 @@ function saveNow() {
       chats.set(state.id, meta);
       if (changed) emitChats();
     }
-    writeJson(STATE_FILE, { v: 2, seq: state.seq, lang: state.lang, fresh: state.fresh, current: state.id, project: state.project });
+    writeJson(STATE_FILE, { v: 2, seq: state.seq, lang: state.lang, fresh: state.fresh, current: state.id, project: state.project, tests: state.tests });
   } catch (e) { process.stderr.write('DUO: stav sa nepodarilo uložiť: ' + e.message + '\n'); }
 }
 function save() { if (!saveTimer) saveTimer = setTimeout(saveNow, 200); }
@@ -190,20 +203,35 @@ function emit(ev) {
   for (const res of clients) res.write(data);
 }
 
-const STEP_INDEX = { proposal: 0, review: 1, discussion: 2, decision: 3, implement: 3, codereview: 4, triage: 5, fix: 5, done: 6 };
+const STEP_INDEX = { proposal: 0, review: 1, discussion: 2, decision: 3, implement: 3, verify: 3, codereview: 4, triage: 5, fix: 5, verifyfix: 5, recheck: 5, done: 6 };
 function wfView() {
   const w = state.wf;
   // Fázy sa zobrazia až pri posúdení. Samotná prvá správa je obyčajný rozhovor.
   if (!w || w.step === 'proposal') return { active: false, step: -1 };
   // Pri priamej implementácii sa neposudzuje; kontrola kódu je iba na vyžiadanie.
   const skip = w.direct ? [1, 2, ...(w.checked ? [] : [4, 5])] : [];
-  return { active: true, step: STEP_INDEX[w.step] ?? -1, done: w.step === 'done', halted: !!w.halted, skip };
+  const done = w.step === 'done';
+  // resumable: zastavený postup sa dá dokončiť. noteable: správu možno pridať k zadaniu postupu.
+  const resumable = !done && !!w.halted && !w.waiting;
+  return { active: true, step: STEP_INDEX[w.step] ?? -1, done, halted: !!w.halted, skip, resumable, noteable: !done && (resumable || !!w.waiting) };
 }
 function emitWf() { emit({ t: 'wf', wf: wfView() }); save(); }
 function emitChats() { emit({ t: 'chats', chat: state.id, chats: chatList() }); }
 
 const running = { cl: null, cx: null };
-const busyView = () => ({ cl: !!running.cl, cx: !!running.cx });
+let testRun = null; // bežiaci test projektu
+const busyView = () => ({ cl: !!running.cl, cx: !!running.cx, test: !!testRun });
+const anyBusy = () => !!testRun || AGENTS.some((a) => running[a]);
+
+// Nastavenie testov otvoreného projektu a návrh podľa package.json.
+function testsView() {
+  let suggest = '';
+  try {
+    const t = JSON.parse(fs.readFileSync(path.join(state.project, 'package.json'), 'utf8')).scripts.test;
+    if (t && !/no test specified/.test(t)) suggest = 'npm test';
+  } catch { /* bez package.json */ }
+  return { command: state.tests[state.project] || '', suggest };
+}
 function emitBusy() { emit({ t: 'busy', busy: busyView() }); }
 
 function icons() {
@@ -226,6 +254,7 @@ function snapshot() {
     wf: wfView(),
     busy: busyView(),
     icons: icons(),
+    tests: testsView(),
   };
 }
 
@@ -258,6 +287,7 @@ const FMT = {
   points: '```duo\n{"verdict":"agree|disagree","points":[{"id":"P1","title":"...","status":"agree|disagree","position":"..."}]}\n```',
   findings: '```duo\n{"findings":[{"id":"F1","severity":"high|medium|low","file":"...","line":0,"title":"...","text":"..."}]}\n```',
   triage: '```duo\n{"triage":[{"id":"F1","decision":"fix|ask|skip","reason":"...","question":"...","options":["...","..."]}]}\n```',
+  status: '```duo\n{"status":"done|question","question":"...","options":["...","..."]}\n```',
 };
 
 function stripDuo(text) {
@@ -315,6 +345,14 @@ function parseDuo(text, kind) {
     }
     return { triage };
   }
+  if (kind === 'status') {
+    const status = str(o.status).toLowerCase();
+    if (status !== 'done' && status !== 'question') return null;
+    const question = str(o.question).slice(0, 2000);
+    if (status === 'question' && !question) return null;
+    const options = Array.isArray(o.options) ? o.options.map(str).filter(Boolean).slice(0, 4) : [];
+    return { status, question, options };
+  }
   return null;
 }
 
@@ -348,6 +386,11 @@ const blockRule = (kind) =>
 const blockRuleEn = (kind) =>
   `End your answer with exactly one block of type duo with valid JSON in this format:\n\n${FMT[kind]}\n\nPut the block at the very end of the answer. Write nothing after it.`;
 
+// Stav práce programátora: bez neho by sa jeho otázka stratila.
+const statusRule = (en) => (en
+  ? `"status" is "done" when the work is finished. Use "question" when you cannot finish without the user's answer, even if you already changed something; then put the question into "question" and optionally 2 to 3 answers into "options".\n${blockRuleEn('status')}`
+  : `"status" je "done", ak je práca hotová. "question" použi, ak ju bez odpovede používateľa nevieš dokončiť, aj keď si už niečo zmenil; vtedy daj otázku do "question" a prípadne 2 až 3 odpovede do "options".\n${blockRule('status')}`);
+
 // Výsledok bodu pre implementujúceho: dohoda z diskusie alebo rozhodnutie používateľa.
 function pointResult(p, w, en) {
   const d = p.userDecision;
@@ -375,11 +418,36 @@ function resultBlock(w, en) {
     const head = en ? 'Result of the review, discussion and the user\'s decisions (takes priority over the proposal):' : 'Výsledok posúdenia, diskusie a rozhodnutí používateľa (má prednosť pred návrhom):';
     out += `\n${head}\n${lines.join('\n')}\n`;
   }
-  if (w.notes && w.notes.length) {
-    const head = en ? 'The user\'s notes and replies (they take priority over everything above):' : 'Poznámky a odpovede používateľa (majú prednosť pred všetkým vyššie):';
-    out += `\n${head}\n${quote(w.notes.join('\n\n---\n\n'))}\n`;
-  }
-  return out;
+  return out + notesBlock(w, en);
+}
+function notesBlock(w, en) {
+  if (!w.notes || !w.notes.length) return '';
+  const head = en ? 'The user\'s notes and replies (they take priority over everything above):' : 'Poznámky a odpovede používateľa (majú prednosť pred všetkým vyššie):';
+  return `\n${head}\n${quote(w.notes.join('\n\n---\n\n'))}\n`;
+}
+// Výsledok testov, ktoré spustilo DUO.
+function testBlock(w, en) {
+  const t = w.tests;
+  if (!t) return '';
+  const result = t.ok ? (en ? 'passed' : 'prešli') : en ? `FAILED (${t.code})` : `ZLYHALI (${t.code})`;
+  const head = en ? `After the change, the DUO app ran the tests with \`${t.cmd}\`: ${result}. End of the output:` : `Aplikácia DUO po zmene spustila testy príkazom \`${t.cmd}\`: ${result}. Koniec výstupu:`;
+  const ask = t.ok ? '' : en ? '\nIf the failure is caused by the changes, report it as a finding.' : '\nAk zlyhanie spôsobili tieto zmeny, uveď ho ako nález.';
+  return `\n${head}\n${quote(t.output.slice(-3000) || '-')}${ask}\n`;
+}
+const findingLine = (f) => `- ${f.id} [${f.severity}] ${f.file ? f.file + (f.line ? ':' + f.line : '') + ' – ' : ''}${f.title ? f.title + ': ' : ''}${f.text}`;
+// Zoznam súborov zmenených opravami.
+function fixedBlock(w, en) {
+  if (!w.fixed || !w.fixed.length) return en ? 'Run git status and git diff in the project folder, if it is in git; otherwise read the files named in the findings.' : 'Ak je projekt v gite, spusti git status a git diff; inak prečítaj súbory uvedené v nálezoch.';
+  const list = w.fixed.slice(0, 60).map((f) => `- ${f.path}${f.removed ? (en ? ' (removed or reverted)' : ' (zmazaný alebo vrátený)') : f.isNew ? (en ? ' (new file)' : ' (nový súbor)') : ''}`).join('\n');
+  return en ? `The fixes changed these files:\n${list}\nUse git diff -- <file> and read new files in full.` : `Opravy zmenili tieto súbory:\n${list}\nPouži git diff -- <súbor> a nové súbory prečítaj celé.`;
+}
+// Nálezy, ktoré mali opravy vyriešiť (vrátane odpovedí používateľa).
+function fixTargets(w, en) {
+  return w.triage.filter((t) => t.decision === 'fix' || t.decision === 'ask').map((t) => {
+    const f = w.findings.find((x) => x.id === t.id);
+    const answer = t.decision === 'ask' ? (en ? ` – user's answer: ${t.answer || '(no answer)'}` : ` – odpoveď používateľa: ${t.answer || '(bez odpovede)'}`) : '';
+    return (f ? findingLine(f) : `- ${t.id}: ${t.reason}`) + answer;
+  }).join('\n');
 }
 // w.changed: súbory zmenené implementujúcim, [] ak sa nezistila zmena, null mimo gitu.
 function changesBlock(w, en) {
@@ -418,61 +486,66 @@ Nepíš svoju rolu ani nadpis typu „Návrh“. Píš po slovensky.`,
   review: ({ w, dual }) =>
     `Si v aplikácii DUO v roli POSUDZOVATEĽ. Agent ${NAME[w.author]} napísal tento návrh:
 ${quote(w.proposal)}
-${earlierBlock(w, false)}${taskBlock(w, false)}${dual ? `\nK tej istej úlohe si predtým napísal aj vlastný návrh (máš ho v tejto konverzácii). Ak je tvoje riešenie v niečom lepšie, uveď to ako bod so statusom "disagree".\n` : ''}
+${earlierBlock(w, false)}${taskBlock(w, false)}${notesBlock(w, false)}${dual ? `\nK tej istej úlohe si predtým napísal aj vlastný návrh (máš ho v tejto konverzácii). Ak je tvoje riešenie v niečom lepšie, uveď to ako bod so statusom "disagree".\n` : ''}
 Posúď, či návrh spĺňa zadanie, a over ho v kóde projektu. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
 Je to iba návrh a programovať sa bude až v ďalšom kroku. To, že ešte nie je naprogramovaný, nie je chyba a neuvádzaj to ako bod.
 Rozdeľ posudok na body P1, P2, … Každý bod má krátky názov ("title").
 Pre každý bod daj "status": "agree", ak s danou časťou návrhu súhlasíš, alebo "disagree", ak ju spochybňuješ.
-Do "position" napíš krátke vysvetlenie. Pri nesúhlase napíš aj svoje riešenie.
+Do "position" napíš krátke vysvetlenie. Pri nesúhlase napíš aj svoje riešenie a dôkaz z kódu alebo zo zadania (kedy by návrh zlyhal).
+Nesúhlas iba s tým, čo má dopad. Štýl a drobnosti nie sú dôvod na nesúhlas.
 "verdict" je "agree" iba vtedy, keď žiadny bod nemá status "disagree".
 Píš po slovensky.
 
 ${blockRule('points')}`,
 
-  discuss: ({ me, round, points }) => {
+  discuss: ({ w, me, round, points }) => {
     const o = NAME[other(me)];
     return `Si v aplikácii DUO v roli DISKUSIA. Kolo ${round} z ${MAX_ROUNDS}.
 Diskutujeme iba o týchto sporných bodoch. Celý návrh znova neriešime.
-
+${notesBlock(w, false)}
 ${points.map((p) => `- ${p.id} „${p.title}“ – stanovisko agenta ${o}: ${p.pos || '(bez stanoviska)'}`).join('\n')}
 
 Ku každému bodu odpovedz raz.
 - "status": "agree" znamená, že prijímaš stanovisko agenta ${o}. Bod sa tým uzavrie.
 - "status": "disagree" znamená, že trváš na inom riešení. Do "position" napíš svoje riešenie a krátky dôvod.
-Hľadaj rozumný kompromis. Iba čítaj, nič nemeň.
+Súhlas daj iba vtedy, keď ťa presvedčil argument, nie preto, aby sa diskusia skončila. Pri nesúhlase uveď konkrétny dôvod z kódu (súbor a čo sa v ňom pokazí).
+Rozumný kompromis je v poriadku, ak ho vieš zdôvodniť. Iba čítaj, nič nemeň.
 Najprv napíš 1 až 3 vety vlastnými slovami: čo navrhuješ a prečo. Potom pridaj blok.
 Do bloku daj iba body ${points.map((p) => p.id).join(', ')}. Píš po slovensky.
 
 ${blockRule('points')}`;
   },
 
-  implement: ({ w }) =>
+  implement: ({ w, retry }) =>
     `Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Teraz máš povolenie upravovať súbory v priečinku projektu.
-${taskBlock(w, false)}
+${retry ? '\nTento krok už raz bežal a nedokončil sa. Časť zmien už môže byť v súboroch – skontroluj ich a prácu dokonči.\n' : ''}${taskBlock(w, false)}
 Dohodnutý návrh (autor: ${NAME[w.author]}):
 ${quote(w.proposal)}
 ${resultBlock(w, false)}
 Implementuj dohodnutý návrh. Nerob nič navyše.
-Ak bez odpovede používateľa nevieš pokračovať, nič nemeň a polož stručnú otázku.
+Ak bez odpovede používateľa nevieš prácu dokončiť, nehádaj: opýtaj sa. Ak sa to dá, ešte nič nemeň.
 Ak projekt má testy, spusti ich.
-Na konci napíš krátko, čo si zmenil, a výsledok testov. Píš po slovensky.`,
+Na konci napíš krátko, čo si zmenil, a výsledok testov. Píš po slovensky.
+
+${statusRule(false)}`,
 
   codereview: ({ w }) =>
     `Si v aplikácii DUO v roli CODE REVIEWER. Agent ${NAME[w.implementer]} práve implementoval tento dohodnutý návrh:
 ${quote(w.proposal)}
 ${taskBlock(w, false)}${resultBlock(w, false)}
 ${changesBlock(w, false)}
-Hľadaj chyby, chýbajúce prípady a rozpory so zadaním a s dohodou. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
+${testBlock(w, false)}Hľadaj chyby, chýbajúce prípady a rozpory so zadaním a s dohodou. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
 Každý nález je jedna položka F1, F2, … s krátkym názvom ("title") a vysvetlením ("text").
-Ak nemáš žiadny nález, daj prázdny zoznam "findings". Píš po slovensky.
+Pri každom náleze uveď dôkaz: súbor, riadok a kedy to zlyhá. Štýl a drobnosti bez dopadu nie sú nálezy. Čo nevieš doložiť, neuvádzaj.
+Ak nemáš žiadny nález, daj prázdny zoznam "findings". To je v poriadku. Píš po slovensky.
 
 ${blockRule('findings')}`,
 
   triage: ({ w }) =>
     `Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Agent ${NAME[other(w.implementer)]} posúdil tvoje zmeny a našiel toto:
 
-${w.findings.map((f) => `- ${f.id} [${f.severity}] ${f.file ? f.file + (f.line ? ':' + f.line : '') + ' – ' : ''}${f.title ? f.title + ': ' : ''}${f.text}`).join('\n')}
-
+${w.findings.map(findingLine).join('\n')}
+${notesBlock(w, false)}
 Posúď každý nález. Zatiaľ nič nemeň.
 - "fix": nález je relevantný a opravíš ho.
 - "ask": nález je v rozpore s dohodnutým návrhom alebo nie je jasný. Do "question" napíš otázku pre používateľa a do "options" 2 až 3 krátke možnosti odpovede.
@@ -482,16 +555,31 @@ Buď stručný. Píš po slovensky.
 
 ${blockRule('triage')}`,
 
-  fix: ({ w }) => {
+  fix: ({ w, retry }) => {
     const byId = Object.fromEntries(w.findings.map((f) => [f.id, f]));
     const fixes = w.triage.filter((t) => t.decision === 'fix').map((t) => `- ${t.id}: ${byId[t.id] ? (byId[t.id].title ? byId[t.id].title + ' – ' : '') + byId[t.id].text : t.reason}`);
     const answers = w.triage.filter((t) => t.decision === 'ask').map((t) => `- ${t.id}: otázka „${t.question || t.reason}“ – odpoveď používateľa: ${t.answer || '(bez odpovede)'}`);
     return `Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Teraz máš povolenie upravovať súbory v priečinku projektu.
-${fixes.length ? `\nOprav tieto nálezy:\n${fixes.join('\n')}\n` : ''}${answers.length ? `\nPoužívateľ odpovedal na tvoje otázky. Postupuj podľa odpovedí:\n${answers.join('\n')}\n` : ''}
-Nálezy, ktoré si preskočil, neopravuj. Nerob nič navyše.
+${retry ? '\nTento krok už raz bežal a nedokončil sa. Časť opráv už môže byť v súboroch – skontroluj ich a dokonči.\n' : ''}${fixes.length ? `\nOprav tieto nálezy:\n${fixes.join('\n')}\n` : ''}${answers.length ? `\nPoužívateľ odpovedal na tvoje otázky. Postupuj podľa odpovedí:\n${answers.join('\n')}\n` : ''}
+${notesBlock(w, false)}${testBlock(w, false)}Nálezy, ktoré si preskočil, neopravuj. Nerob nič navyše.
+Ak bez odpovede používateľa nevieš prácu dokončiť, nehádaj: opýtaj sa.
 Ak projekt má testy, spusti ich.
-Na konci napíš krátko, čo si zmenil, a výsledok testov. Píš po slovensky.`;
+Na konci napíš krátko, čo si zmenil, a výsledok testov. Píš po slovensky.
+
+${statusRule(false)}`;
   },
+
+  recheck: ({ w }) =>
+    `Si v aplikácii DUO v roli KONTROLA OPRÁV. Agent ${NAME[w.implementer]} práve opravoval nálezy z kontroly kódu.
+
+Nálezy, ktoré mal vyriešiť:
+${fixTargets(w, false)}
+${notesBlock(w, false)}
+${fixedBlock(w, false)}
+${testBlock(w, false)}Over iba dve veci: či sú tieto nálezy vyriešené a či opravy nepriniesli novú chybu. Iné veci neposudzuj. Iba čítaj, nič nemeň.
+Do "findings" daj iba nevyriešené nálezy (s pôvodným id) a nové chyby (id N1, N2, …), pri každom s dôkazom. Ak je všetko v poriadku, daj prázdny zoznam. Píš po slovensky.
+
+${blockRule('findings')}`,
 
   repair: (kind) =>
     `Tvoja posledná odpoveď nemala platný blok duo. Pošli znova iba blok typu duo s platným JSON v tomto formáte, bez ďalšieho textu:\n\n${FMT[kind]}`,
@@ -513,61 +601,66 @@ Do not state your role and do not use a heading like "Proposal". Write in Englis
   review: ({ w, dual }) =>
     `You are in the DUO app in the role REVIEWER. The agent ${NAME[w.author]} wrote this proposal:
 ${quote(w.proposal)}
-${earlierBlock(w, true)}${taskBlock(w, true)}${dual ? `\nYou also wrote your own proposal for the same task earlier (it is in this conversation). If your solution is better in some way, give it as a point with the status "disagree".\n` : ''}
+${earlierBlock(w, true)}${taskBlock(w, true)}${notesBlock(w, true)}${dual ? `\nYou also wrote your own proposal for the same task earlier (it is in this conversation). If your solution is better in some way, give it as a point with the status "disagree".\n` : ''}
 Review whether the proposal fulfils the request and verify it against the project code. Only read – do not change anything. Be brief and specific.
 This is only a proposal; the code is written in a later step. That it is not implemented yet is not a problem and must not be a point.
 Split the review into points P1, P2, … Each point has a short name ("title").
 For each point set "status": "agree" if you agree with that part of the proposal, or "disagree" if you dispute it.
-In "position" write a short explanation. When you disagree, also give your solution.
+In "position" write a short explanation. When you disagree, also give your solution and evidence from the code or the request (when the proposal would fail).
+Disagree only with what has an impact. Style and trivia are no reason to disagree.
 "verdict" is "agree" only when no point has the status "disagree".
 Write in English.
 
 ${blockRuleEn('points')}`,
 
-  discuss: ({ me, round, points }) => {
+  discuss: ({ w, me, round, points }) => {
     const o = NAME[other(me)];
     return `You are in the DUO app in the role DISCUSSION. Round ${round} of ${MAX_ROUNDS}.
 We discuss only these disputed points. We do not discuss the whole proposal again.
-
+${notesBlock(w, true)}
 ${points.map((p) => `- ${p.id} "${p.title}" – position of agent ${o}: ${p.pos || '(no position)'}`).join('\n')}
 
 Reply to each point once.
 - "status": "agree" means that you accept the position of agent ${o}. This closes the point.
 - "status": "disagree" means that you insist on a different solution. In "position" write your solution and a short reason.
-Look for a reasonable compromise. Only read – do not change anything.
+Agree only when an argument convinced you, not to end the discussion. When you disagree, give a concrete reason from the code (the file and what breaks in it).
+A reasonable compromise is fine if you can justify it. Only read – do not change anything.
 First write 1 to 3 sentences in your own words: what you propose and why. Then add the block.
 Put only the points ${points.map((p) => p.id).join(', ')} in the block. Write in English.
 
 ${blockRuleEn('points')}`;
   },
 
-  implement: ({ w }) =>
+  implement: ({ w, retry }) =>
     `You are in the DUO app in the role IMPLEMENTER. You now have permission to edit files in the project folder.
-${taskBlock(w, true)}
+${retry ? '\nThis step already ran once and did not finish. Some changes may already be in the files – check them and finish the work.\n' : ''}${taskBlock(w, true)}
 Agreed proposal (author: ${NAME[w.author]}):
 ${quote(w.proposal)}
 ${resultBlock(w, true)}
 Implement the agreed proposal. Do nothing extra.
-If you cannot continue without an answer from the user, change nothing and ask a short question.
+If you cannot finish without an answer from the user, do not guess: ask. If possible, change nothing yet.
 If the project has tests, run them.
-At the end, write briefly what you changed and the test result. Write in English.`,
+At the end, write briefly what you changed and the test result. Write in English.
+
+${statusRule(true)}`,
 
   codereview: ({ w }) =>
     `You are in the DUO app in the role CODE REVIEWER. The agent ${NAME[w.implementer]} has just implemented this agreed proposal:
 ${quote(w.proposal)}
 ${taskBlock(w, true)}${resultBlock(w, true)}
 ${changesBlock(w, true)}
-Look for bugs, missing cases and conflicts with the request and the agreement. Only read – do not change anything. Be brief and specific.
+${testBlock(w, true)}Look for bugs, missing cases and conflicts with the request and the agreement. Only read – do not change anything. Be brief and specific.
 Each finding is one item F1, F2, … with a short name ("title") and an explanation ("text").
-If you have no findings, give an empty "findings" list. Write in English.
+For each finding give evidence: the file, the line and when it fails. Style and trivia without impact are not findings. Leave out what you cannot support.
+If you have no findings, give an empty "findings" list. That is fine. Write in English.
 
 ${blockRuleEn('findings')}`,
 
   triage: ({ w }) =>
     `You are in the DUO app in the role IMPLEMENTER. The agent ${NAME[other(w.implementer)]} reviewed your changes and found this:
 
-${w.findings.map((f) => `- ${f.id} [${f.severity}] ${f.file ? f.file + (f.line ? ':' + f.line : '') + ' – ' : ''}${f.title ? f.title + ': ' : ''}${f.text}`).join('\n')}
-
+${w.findings.map(findingLine).join('\n')}
+${notesBlock(w, true)}
 Assess each finding. Do not change anything yet.
 - "fix": the finding is relevant and you will fix it.
 - "ask": the finding conflicts with the agreed proposal or is not clear. In "question" write a question for the user and in "options" 2 to 3 short answer options.
@@ -577,16 +670,31 @@ Be brief. Write in English.
 
 ${blockRuleEn('triage')}`,
 
-  fix: ({ w }) => {
+  fix: ({ w, retry }) => {
     const byId = Object.fromEntries(w.findings.map((f) => [f.id, f]));
     const fixes = w.triage.filter((t) => t.decision === 'fix').map((t) => `- ${t.id}: ${byId[t.id] ? (byId[t.id].title ? byId[t.id].title + ' – ' : '') + byId[t.id].text : t.reason}`);
     const answers = w.triage.filter((t) => t.decision === 'ask').map((t) => `- ${t.id}: question "${t.question || t.reason}" – user's answer: ${t.answer || '(no answer)'}`);
     return `You are in the DUO app in the role IMPLEMENTER. You now have permission to edit files in the project folder.
-${fixes.length ? `\nFix these findings:\n${fixes.join('\n')}\n` : ''}${answers.length ? `\nThe user answered your questions. Follow the answers:\n${answers.join('\n')}\n` : ''}
-Do not fix the findings you skipped. Do nothing extra.
+${retry ? '\nThis step already ran once and did not finish. Some fixes may already be in the files – check them and finish.\n' : ''}${fixes.length ? `\nFix these findings:\n${fixes.join('\n')}\n` : ''}${answers.length ? `\nThe user answered your questions. Follow the answers:\n${answers.join('\n')}\n` : ''}
+${notesBlock(w, true)}${testBlock(w, true)}Do not fix the findings you skipped. Do nothing extra.
+If you cannot finish without an answer from the user, do not guess: ask.
 If the project has tests, run them.
-At the end, write briefly what you changed and the test result. Write in English.`;
+At the end, write briefly what you changed and the test result. Write in English.
+
+${statusRule(true)}`;
   },
+
+  recheck: ({ w }) =>
+    `You are in the DUO app in the role FIX CHECK. The agent ${NAME[w.implementer]} has just been fixing findings of the code review.
+
+Findings to be resolved:
+${fixTargets(w, true)}
+${notesBlock(w, true)}
+${fixedBlock(w, true)}
+${testBlock(w, true)}Check only two things: whether these findings are resolved and whether the fixes introduced a new bug. Do not review anything else. Only read – do not change anything.
+Put only the unresolved findings (with their original id) and new bugs (id N1, N2, …) into "findings", each with evidence. If everything is fine, give an empty list. Write in English.
+
+${blockRuleEn('findings')}`,
 
   repair: (kind) =>
     `Your last answer did not have a valid duo block. Send only the block of type duo with valid JSON in this format again, with no other text:\n\n${FMT[kind]}`,
@@ -725,6 +833,12 @@ function execCli(agent, prompt, write, hooks, images = []) {
     }
     const run = { proc, stopped: false, agent };
     run.done = new Promise((r) => { run.finish = r; });
+    // Dlhé ticho môže byť aj dlhý test, preto sa iba upozorní a rozhodne používateľ.
+    let quiet = null;
+    run.arm = () => {
+      clearTimeout(quiet);
+      if (hooks.onIdle) { hooks.onIdle(false); quiet = setTimeout(() => hooks.onIdle(true), IDLE_MS); }
+    };
     running[agent] = run;
     emitBusy();
 
@@ -777,6 +891,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
 
     proc.stdout.setEncoding('utf8');
     proc.stdout.on('data', (d) => {
+      run.arm();
       buf += d;
       let i;
       while ((i = buf.indexOf('\n')) >= 0) {
@@ -789,11 +904,14 @@ function execCli(agent, prompt, write, hooks, images = []) {
       }
     });
     proc.stderr.setEncoding('utf8');
-    proc.stderr.on('data', (d) => { stderr = (stderr + d).slice(-8000); });
+    proc.stderr.on('data', (d) => { run.arm(); stderr = (stderr + d).slice(-8000); });
+    run.arm();
 
     const end = (r) => {
       if (settled) return;
       settled = true;
+      clearTimeout(quiet);
+      if (hooks.onIdle) hooks.onIdle(false);
       if (running[agent] === run) running[agent] = null;
       emitBusy();
       save();
@@ -839,6 +957,11 @@ async function runAgent(agent, role, prompt, opts = {}) {
     onText: (t) => { raw += (raw ? '\n\n' : '') + t; msg.text = stripDuo(raw); upd(msg); },
     onAct: (a) => { msg.label = a.label; if (msg.acts.length < 500) msg.acts.push(a.detail); upd(msg); },
     onLabel: (l) => { msg.label = l; upd(msg); },
+    // idle: koľko minút sa agent neozval (0 = ozýva sa).
+    onIdle: (quiet) => {
+      const idle = quiet ? Math.max(1, Math.round(IDLE_MS / 60000)) : 0;
+      if ((msg.idle || 0) !== idle) { msg.idle = idle; upd(msg); }
+    },
   };
 
   const imgs = (opts.images || []).map(imagePath);
@@ -867,11 +990,13 @@ async function runAgent(agent, role, prompt, opts = {}) {
   if (!parsed) {
     msg.label = 'fixingFormat';
     upd(msg);
-    const r2 = await execCli(agent, P().repair(opts.expect), false, { onText: () => {}, onAct: hooks.onAct, onLabel: () => {} });
+    const r2 = await execCli(agent, P().repair(opts.expect), false, { onText: () => {}, onAct: hooks.onAct, onLabel: () => {}, onIdle: hooks.onIdle });
     addUsage(msg, r2.usage);
     if (r2.status === 'stopped') return finish('stopped');
     if (r2.status === 'ok') parsed = parseDuo(r2.text, opts.expect);
   }
+  // Bez platného stavu sa práca berie ako hotová; zmeny aj tak sleduje git.
+  if (!parsed && opts.expect === 'status') parsed = { status: 'done', question: '', options: [] };
   if (!parsed) return Object.assign(finish('done', { invalid: true }), { status: 'invalid' });
 
   let data = null;
@@ -960,7 +1085,7 @@ async function startFrom(id, direct) {
   if (!m || m.kind !== 'agent' || m.role !== '' || m.status !== 'done' || !str(m.text)) return 'cannotReview';
   const ep = epoch;
   stopAuto();
-  await Promise.all(AGENTS.map(killAgent));
+  await Promise.all([...AGENTS.map(killAgent), killTest()]);
   await new Promise((r) => setTimeout(r, 0));
   if (ep !== epoch) return 'switching';
   const tok = autoToken;
@@ -974,7 +1099,9 @@ async function startFrom(id, direct) {
   while (e < state.messages.length && state.messages[e].kind !== 'user') e++;
   const dual = state.messages.slice(u + 1, e).some((x) => x.kind === 'agent' && x.agent === R && x.role === '' && x.status === 'done' && str(x.text));
   retireOffer();
-  state.wf = { id: newId(), direct, step: 'proposal', author: A, reviewer: R, proposal: m.text, ...reviewContext(m, A, R), authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
+  const context = reviewContext(m, A, R);
+  // seen0: pri pokračovaní zastaveného postupu sa obrázky pošlú znova.
+  state.wf = { id: newId(), direct, dual, step: 'proposal', author: A, reviewer: R, proposal: m.text, ...context, seen0: JSON.parse(JSON.stringify(context.seen)), authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
   if (direct) {
     m.role = 'author';
     upd(m);
@@ -1005,7 +1132,8 @@ async function startReview(tok, dual) {
 async function discussion(w, tok) {
   setStep(w, 'discussion');
   const openPts = () => w.points.filter((p) => p.open);
-  for (let r = 1; r <= MAX_ROUNDS; r++) {
+  // Pri pokračovaní sa začne kolom, ktoré sa nedokončilo.
+  for (let r = Math.max(1, Math.min(w.round || 1, MAX_ROUNDS)); r <= MAX_ROUNDS; r++) {
     w.round = r;
     const n = openPts().length;
     sys(r === 1 ? 'discStart' : 'round', { n, r, max: MAX_ROUNDS });
@@ -1013,7 +1141,7 @@ async function discussion(w, tok) {
       const open = openPts();
       if (!open.length) break;
       const o = other(a);
-      const prompt = P().discuss({ me: a, round: r, points: open.map((p) => ({ id: p.id, title: p.title, pos: p.pos[o] })) });
+      const prompt = P().discuss({ w, me: a, round: r, points: open.map((p) => ({ id: p.id, title: p.title, pos: p.pos[o] })) });
       const ids = open.map((p) => p.id);
       const titles = Object.fromEntries(open.map((p) => [p.id, p.title]));
       const prev = Object.fromEntries(open.map((p) => [p.id, { by: o, text: p.pos[o] || '' }]));
@@ -1125,22 +1253,46 @@ function changeSummary(before, after) {
   return rows.length ? rows.slice(0, 60) : null;
 }
 
+// Prvý zásah do súborov v tomto kroku: zapamätá sa stav pred ním (prežije zastavenie aj reštart),
+// aby opakovaný pokus videl všetky zmeny kroku.
+async function writeStep(w, tok, role, prompt, opts = {}) {
+  const retry = w.base !== undefined;
+  const before = await gitSnapshot();
+  if (!alive(tok, w)) return null;
+  if (!retry) w.base = before;
+  await prepareUndo(w, before);
+  if (!alive(tok, w)) return null;
+  saveNow();
+  const res = await runAgent(w.implementer, role, prompt(retry), { write: true, auto: true, expect: 'status', ...opts });
+  const after = await gitSnapshot();
+  const base = w.base;
+  const diff = base && after && changeSummary(base, after);
+  const changed = base && after ? changedFiles(base, after) : null;
+  if (changed) trackFiles(w, changed);
+  if (diff) { res.msg.diff = diff; upd(res.msg); }
+  return { res, changed };
+}
+
 async function implement(w, I, tok) {
   w.implementer = I;
   w.waiting = null;
   setStep(w, 'implement');
   sys('permission', { a: I });
-  const before = await gitSnapshot();
-  if (!alive(tok, w)) return;
-  const res = await runAgent(I, 'implementing', P().implement({ w }), { write: true, auto: true, images: unseenImages(w, I) });
-  const after = await gitSnapshot();
-  const diff = before && changeSummary(before, after);
-  w.changed = before && after ? changedFiles(before, after) : null;
-  if (w.changed) trackFiles(w, w.changed);
-  if (diff) { res.msg.diff = diff; upd(res.msg); }
-  if (!alive(tok, w, res)) return;
+  const step = await writeStep(w, tok, 'implementing', (retry) => P().implement({ w, retry }), { images: unseenImages(w, I) });
+  if (!step) return;
+  w.changed = step.changed;
+  if (!alive(tok, w, step.res)) return;
+  const status = step.res.parsed;
+  if (status.status === 'question') return askBlocked(w, 'implement', status);
+  delete w.base;
   // V gite je jasné, že sa nič nezmenilo: kontrola by nemala čo kontrolovať.
   if (w.changed && !w.changed.length) return askUnchanged(w);
+  await afterImplement(w, tok);
+}
+
+async function afterImplement(w, tok) {
+  setStep(w, 'verify');
+  if (!(await runTests(w, tok))) return;
   if (w.direct && !w.checked) return offerCheck(w);
   await codeReview(w, tok);
 }
@@ -1161,9 +1313,24 @@ function askUnchanged(w) {
   emitWf();
 }
 
+// Programátor sa pýta počas práce; po odpovedi ten istý krok pokračuje.
+function askBlocked(w, phase, status) {
+  const card = push({
+    kind: 'card', ctype: 'blocked', agent: w.implementer, phase,
+    question: status.question, options: status.options.map((o, i) => ({ v: String(i), label: o })),
+    picked: null, answer: null,
+  });
+  w.waiting = 'blocked';
+  w.cardId = card.id;
+  emitWf();
+}
+
 async function codeReview(w, tok) {
   const R = other(w.implementer);
   w.checked = true;
+  w.open = [];
+  // Kontrola vyžiadaná po „Hotovo“: ručné úpravy medzitým sa nesmú dostať do vrátenia.
+  if (w.undo) checkSealed(w);
   setStep(w, 'codereview');
   sys('toReviewer', { a: R });
   const res = await runAgent(R, 'codeReviewer', P().codereview({ w }), { expect: 'findings', auto: true, images: unseenImages(w, R) });
@@ -1174,11 +1341,19 @@ async function codeReview(w, tok) {
   await triage(w, tok);
 }
 
+// Nález, ktorý ostal otvorený, sa ukáže na karte „Hotovo“.
+const openItem = (f, why, reason = '') => ({ id: f.id, severity: f.severity, title: f.title || f.text, why, reason });
+
 async function triage(w, tok) {
   setStep(w, 'triage');
   const res = await runAgent(w.implementer, 'triaging', P().triage({ w }), { expect: 'triage', auto: true });
   if (!alive(tok, w, res)) return;
   w.triage = res.parsed.triage.filter((t) => w.findings.some((f) => f.id === t.id));
+  // Závažný nález nesmie zmiznúť potichu.
+  w.open = w.findings.filter((f) => f.severity === 'high').flatMap((f) => {
+    const t = w.triage.find((x) => x.id === f.id);
+    return !t || t.decision === 'skip' ? [openItem(f, 'skipped', t ? t.reason : '')] : [];
+  });
   save();
   const asks = w.triage.filter((t) => t.decision === 'ask');
   if (asks.length) {
@@ -1211,15 +1386,285 @@ async function fixStep(w, tok) {
   const work = w.triage.filter((t) => t.decision === 'fix' || t.decision === 'ask');
   if (!work.length) return finishWf(w);
   setStep(w, 'fix');
-  const before = await gitSnapshot();
-  if (!alive(tok, w)) return;
-  const res = await runAgent(w.implementer, 'fixing', P().fix({ w }), { write: true, auto: true });
-  const after = await gitSnapshot();
-  const diff = before && changeSummary(before, after);
-  if (before && after) trackFiles(w, changedFiles(before, after));
-  if (diff) { res.msg.diff = diff; upd(res.msg); }
+  const step = await writeStep(w, tok, 'fixing', (retry) => P().fix({ w, retry }));
+  if (!step) return;
+  w.fixed = step.changed;
+  if (!alive(tok, w, step.res)) return;
+  const status = step.res.parsed;
+  if (status.status === 'question') return askBlocked(w, 'fix', status);
+  delete w.base;
+  await afterFix(w, tok);
+}
+
+async function afterFix(w, tok) {
+  if (w.fixed && !w.fixed.length) {
+    // Bez zmeny niet čo kontrolovať; sľúbené opravy ostávajú otvorené.
+    const promised = w.triage.filter((t) => t.decision === 'fix').flatMap((t) => w.findings.filter((f) => f.id === t.id));
+    w.open = [...(w.open || []), ...promised.map((f) => openItem(f, 'unfixed'))];
+    return finishWf(w);
+  }
+  setStep(w, 'verifyfix');
+  if (!(await runTests(w, tok))) return;
+  await recheck(w, tok);
+}
+
+// Jedna kontrola opráv; ďalšie kolo sa nespúšťa, otvorené nálezy sa iba ukážu.
+async function recheck(w, tok) {
+  const R = other(w.implementer);
+  setStep(w, 'recheck');
+  const res = await runAgent(R, 'rechecking', P().recheck({ w }), { expect: 'findings', auto: true });
   if (!alive(tok, w, res)) return;
+  w.open = [...(w.open || []).filter((o) => !res.parsed.findings.some((f) => f.id === o.id)), ...res.parsed.findings.map((f) => openItem(f, 'unfixed', f.title ? f.text : ''))];
   await finishWf(w);
+}
+
+// Dokončenie zastaveného postupu od kroku, ktorý sa nedokončil.
+async function resumeWf() {
+  const can = (w) => w && w.halted && !w.waiting && w.step !== 'done' && w.step !== 'proposal';
+  const w = state.wf;
+  if (!can(w)) return 'nothingToResume';
+  const ep = epoch;
+  stopAuto();
+  await Promise.all([...AGENTS.map(killAgent), killTest()]);
+  // Prerušený krok musí najprv dobehnúť, inak by zastavil ten nový.
+  await Promise.all([...jobs]);
+  if (ep !== epoch || state.wf !== w || !can(w)) return 'nothingToResume';
+  const tok = autoToken;
+  const steps = {
+    review: () => startReview(tok, w.dual),
+    discussion: () => discussion(w, tok),
+    decision: async () => askImplementer(w),
+    implement: () => implement(w, w.implementer, tok),
+    verify: () => afterImplement(w, tok),
+    codereview: () => codeReview(w, tok),
+    triage: () => triage(w, tok),
+    fix: () => fixStep(w, tok),
+    verifyfix: () => afterFix(w, tok),
+    recheck: () => recheck(w, tok),
+  };
+  const run = steps[w.step];
+  if (!run) return 'nothingToResume';
+  if (w.seen0) w.seen = JSON.parse(JSON.stringify(w.seen0));
+  w.halted = false;
+  sys('resumed');
+  emitWf();
+  track(run());
+  return null;
+}
+
+// Správa pridaná k zadaniu rozbehnutého postupu; agenti ju dostanú v ďalších krokoch.
+function addNote(text, images) {
+  const w = state.wf;
+  if (!w || w.step === 'done' || !(w.waiting || w.halted)) return 'noteUnavailable';
+  push({ kind: 'user', to: [], note: true, text, images });
+  w.notes = [...(w.notes || []), text];
+  if (images.length) {
+    w.images = [...(w.images || []), ...images];
+    w.seen ||= { cl: [], cx: [] };
+  }
+  save();
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Testy projektu spustené aplikáciou
+
+function testEnv() {
+  const env = childEnv();
+  for (const k of Object.keys(env)) if (k.startsWith('DUO_')) delete env[k];
+  env.CI = '1';
+  return env;
+}
+// Vráti { code, output, stopped }.
+function execTest(cmd) {
+  return new Promise((resolve) => {
+    let proc;
+    try { proc = spawn('/bin/sh', ['-c', cmd], { cwd: state.project, env: testEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: true }); }
+    catch (e) { return resolve({ code: 'error', output: e.message, stopped: false }); }
+    const run = { proc, stopped: false };
+    run.done = new Promise((r) => { run.finish = r; });
+    testRun = run;
+    emitBusy();
+    let output = '', timedOut = false, settled = false;
+    const kill = (sig) => { try { process.kill(-proc.pid, sig); } catch { /* už skončil */ } };
+    const limit = setTimeout(() => { timedOut = true; kill('SIGKILL'); }, TEST_MS);
+    const add = (d) => { output = (output + d).slice(-8000); };
+    for (const stream of [proc.stdout, proc.stderr]) { stream.setEncoding('utf8'); stream.on('data', add); }
+    const end = (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(limit);
+      if (testRun === run) testRun = null;
+      emitBusy();
+      run.finish();
+      resolve({ code: timedOut ? 'timeout' : code, output: output.replace(/\x1b\[[0-9;]*m/g, '').trim(), stopped: run.stopped });
+    };
+    proc.on('error', (e) => { add(e.message); end('error'); });
+    // Procesy, ktoré test nechal bežať, by držali výstup otvorený.
+    proc.on('exit', () => setTimeout(() => kill('SIGKILL'), 200));
+    proc.on('close', (code) => end(code));
+  });
+}
+async function killTest() {
+  const run = testRun;
+  if (!run) return;
+  run.stopped = true;
+  try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { /* už skončil */ }
+  const t = setTimeout(() => { try { process.kill(-run.proc.pid, 'SIGKILL'); } catch { /* už skončil */ } }, 4000);
+  await run.done;
+  clearTimeout(t);
+}
+// false = postup nemá pokračovať (zastavený).
+async function runTests(w, tok) {
+  delete w.tests;
+  const cmd = state.tests[state.project];
+  if (!cmd || !fs.existsSync(state.project)) return alive(tok, w);
+  const msg = push({ kind: 'test', cmd, status: 'running', code: null, output: '' });
+  const r = await execTest(cmd);
+  Object.assign(msg, { status: r.stopped ? 'stopped' : r.code === 0 ? 'ok' : 'fail', code: r.code, output: r.output });
+  upd(msg);
+  if (!r.stopped && state.wf === w) w.tests = { cmd, ok: r.code === 0, code: r.code, output: r.output.slice(-3000) };
+  return alive(tok, w, r.stopped ? { status: 'stopped' } : null);
+}
+function setTestCommand(command) {
+  const cmd = str(command).slice(0, 500);
+  if (cmd) state.tests[state.project] = cmd; else delete state.tests[state.project];
+  save();
+  emit({ t: 'tests', tests: testsView() });
+}
+
+// ---------------------------------------------------------------------------
+// Vrátiť zmeny: záloha rozpracovaných súborov pred prvým zásahom, ostatné sa obnovia z gitu.
+// Do repozitára projektu sa nič nezapisuje.
+
+const undoPath = (key, ...rest) => path.join(UNDO_DIR, key, ...rest);
+const dropUndo = (key) => { if (/^[a-f0-9]{16}-m[a-z0-9]+$/.test(key || '')) fs.rmSync(undoPath(key), { recursive: true, force: true }); };
+// Odtlačok súboru v projekte.
+function fingerprint(rel) {
+  const p = path.join(state.project, rel);
+  let st;
+  try { st = fs.lstatSync(p); } catch { return 'missing'; }
+  if (st.isSymbolicLink()) return 'link:' + fs.readlinkSync(p);
+  if (!st.isFile()) return 'other';
+  return crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex');
+}
+// w.undo: undefined = ešte nepripravené, null = vrátiť sa nedá, inak názov zálohy.
+async function prepareUndo(w, snapshot) {
+  if (w.undo !== undefined) return;
+  w.undo = null;
+  // Ak už postup súbory menil, stav „pred úlohou“ sa nedá zistiť.
+  if (!snapshot || (w.files && w.files.length)) return;
+  const head = await gitRead(['rev-parse', '--verify', '-q', 'HEAD']);
+  const ignored = await gitRead(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']);
+  // Bez prvého komitu sa nedá bezpečne určiť, čo v projekte už bolo.
+  if (!head || ignored === null) return;
+  const paths = Object.keys(snapshot);
+  if (paths.length > MAX_UNDO_FILES) return;
+  const key = `${state.id}-${w.id}`;
+  const files = {};
+  let size = 0;
+  try {
+    dropUndo(key);
+    fs.mkdirSync(undoPath(key), { recursive: true });
+    for (const [i, rel] of paths.entries()) {
+      const p = path.join(state.project, rel);
+      let st = null;
+      try { st = fs.lstatSync(p); } catch { /* zmazaný súbor */ }
+      if (!st) files[rel] = { missing: true };
+      else if (st.isSymbolicLink()) files[rel] = { link: fs.readlinkSync(p) };
+      else if (!st.isFile()) files[rel] = { skip: true };
+      else {
+        size += st.size;
+        if (size > MAX_UNDO_BYTES) return dropUndo(key);
+        fs.copyFileSync(p, undoPath(key, 'f' + i));
+        files[rel] = { n: 'f' + i, mode: st.mode & 0o777 };
+      }
+    }
+    writeJson(undoPath(key, 'manifest.json'), { project: state.project, head: head.trim(), ignored: zList(ignored), files });
+    w.undo = key;
+    // Staré zálohy sa priebežne mažú.
+    const all = fs.readdirSync(UNDO_DIR).map((n) => ({ n, t: fs.statSync(path.join(UNDO_DIR, n)).mtimeMs })).sort((a, b) => b.t - a.t);
+    for (const old of all.slice(MAX_UNDO_KEPT)) dropUndo(old.n);
+  } catch (e) {
+    process.stderr.write('DUO: záloha: ' + e.message + '\n');
+    dropUndo(key);
+  }
+}
+const readManifest = (key) => { try { return JSON.parse(fs.readFileSync(undoPath(key, 'manifest.json'), 'utf8')); } catch { return null; } };
+// Stav súborov po dokončení: ak ich neskôr niekto zmení, vrátenie sa odmietne.
+function sealUndo(w) {
+  const man = w.undo && w.files && w.files.length ? readManifest(w.undo) : null;
+  if (!man || man.project !== state.project) return null;
+  man.after = Object.fromEntries(w.files.map((f) => [f.path, fingerprint(f.path)]));
+  writeJson(undoPath(w.undo, 'manifest.json'), man);
+  return w.undo;
+}
+// Pokračovanie po „Hotovo“: ak súbory medzitým niekto upravil, vrátenie by túto úpravu zmazalo.
+function checkSealed(w) {
+  const man = readManifest(w.undo);
+  if (man && !man.after) return;
+  if (!man || Object.entries(man.after).some(([p, f]) => fingerprint(p) !== f)) { dropUndo(w.undo); w.undo = null; return; }
+  delete man.after;
+  writeJson(undoPath(w.undo, 'manifest.json'), man);
+}
+// Súbor v projekte, ktorého priečinok nevedie odkazom mimo projektu.
+function safeTarget(rel) {
+  if (!insideProject(rel)) return null;
+  const p = path.join(state.project, rel);
+  let dir = path.dirname(p);
+  while (!fs.existsSync(dir)) dir = path.dirname(dir);
+  const root = fs.realpathSync(state.project), real = fs.realpathSync(dir);
+  return real === root || real.startsWith(root.replace(/\/$/, '') + path.sep) ? p : null;
+}
+async function undoDone(id) {
+  const m = findMsg(String(id || ''));
+  if (!m || m.kind !== 'sys' || m.key !== 'done' || !m.params.undo || m.params.commit) return { error: 'nothingToUndo' };
+  if (committing || anyBusy()) return { error: 'commitBusy' };
+  committing = true;
+  try {
+    const key = m.params.undo;
+    const man = readManifest(key);
+    if (!man || !man.after || man.project !== state.project) return { error: 'undoMissing' };
+    const head = await gitRead(['rev-parse', '--verify', '-q', 'HEAD']);
+    if (!head || head.trim() !== man.head) return { error: 'undoHead' };
+    const paths = Object.keys(man.after);
+    const changed = paths.filter((p) => fingerprint(p) !== man.after[p]);
+    if (changed.length) return { error: 'undoChanged', detail: changed.slice(0, 20).join('\n') };
+    // Najprv sa naplánuje všetko, aby sa pri chybe nič nevrátilo napoly.
+    const plan = [];
+    const kept = [];
+    for (const rel of paths) {
+      const target = safeTarget(rel);
+      const pre = man.files[rel];
+      if (!target || (pre && pre.skip)) kept.push(rel);
+      else if (pre) {
+        if (pre.n && !fs.existsSync(undoPath(key, pre.n))) return { error: 'undoMissing' };
+        plan.push({ rel, target, pre });
+      } else if ((await gitRead(['cat-file', '-e', `${man.head}:./${rel}`])) !== null) plan.push({ rel, target, git: true });
+      // Súbor, ktorý git predtým ignoroval, mohol existovať už pred úlohou – nemaže sa.
+      else if (man.ignored.some((i) => i === rel || (i.endsWith('/') && rel.startsWith(i))) || man.after[rel] === 'other') kept.push(rel);
+      else plan.push({ rel, target, remove: true });
+    }
+    for (const x of plan) {
+      if (x.git) {
+        const r = await gitWrite(['restore', `--source=${man.head}`, '--worktree', '--', x.rel]);
+        if (!r.ok) return { error: 'undoFail', detail: r.err.slice(-1500) };
+        continue;
+      }
+      if (x.remove || x.pre.missing) { fs.rmSync(x.target, { force: true }); continue; }
+      fs.mkdirSync(path.dirname(x.target), { recursive: true });
+      fs.rmSync(x.target, { force: true });
+      if (x.pre.link !== undefined) fs.symlinkSync(x.pre.link, x.target);
+      else { fs.copyFileSync(undoPath(key, x.pre.n), x.target); fs.chmodSync(x.target, x.pre.mode); }
+    }
+    dropUndo(key);
+    const { undo, files, ...params } = m.params;
+    // Pamäť agentov by tvrdila, že zmeny v projekte sú.
+    m.params = { ...params, fresh: params.pending ? true : params.fresh, undone: { count: plan.length, kept } };
+    upd(m);
+    if (state.wf && state.wf.doneId === m.id) { retireOffer(); state.wf.files = []; delete state.wf.undo; save(); }
+    return { ok: true };
+  } finally { committing = false; }
 }
 
 // Predvolená správa komitu: prvý riadok zadania.
@@ -1238,8 +1683,16 @@ async function finishWf(w) {
   if (old) { old.params = old.params.commit ? { ...old.params, pending: false } : {}; upd(old); }
   const target = files.length ? await pushTarget() : null;
   if (state.wf !== w) return;
+  // Po komite sa už nevracia (zmeny sú v histórii).
+  const undo = w.commit ? null : sealUndo(w);
   setStep(w, 'done');
-  w.doneId = sys('done', { fresh: state.fresh, pending: true, ...(files.length ? { files, message: commitMessage(w), target } : {}) }).id;
+  w.doneId = sys('done', {
+    fresh: state.fresh, pending: true,
+    ...(files.length ? { files, message: commitMessage(w), target } : {}),
+    ...(undo ? { undo, undoFiles: w.files.map((f) => f.path) } : {}),
+    ...(w.open && w.open.length ? { open: w.open } : {}),
+    ...(w.tests ? { tests: { cmd: w.tests.cmd, ok: w.tests.ok, code: w.tests.code } } : {}),
+  }).id;
 }
 
 // Komit iba súborov zo správy „Hotovo“. Push iba na výslovné kliknutie.
@@ -1267,7 +1720,7 @@ let committing = false;
 async function pushDone(id) {
   const m = findMsg(String(id || ''));
   if (!m || m.kind !== 'sys' || m.key !== 'done' || !m.params.commit || m.params.commit.pushed) return { error: 'nothingToPush' };
-  if (committing || AGENTS.some((a) => running[a])) return { error: 'commitBusy' };
+  if (committing || anyBusy()) return { error: 'commitBusy' };
   committing = true;
   try { await pushCommit(m); return { ok: true }; } finally { committing = false; }
 }
@@ -1276,7 +1729,7 @@ async function commitDone(id, message, push) {
   if (!m || m.kind !== 'sys' || m.key !== 'done' || !m.params.files || m.params.commit) return { error: 'nothingToCommit' };
   const text = str(message).slice(0, 5000);
   if (!text) return { error: 'commitNoMessage' };
-  if (committing || AGENTS.some((a) => running[a])) return { error: 'commitBusy' };
+  if (committing || anyBusy()) return { error: 'commitBusy' };
   committing = true;
   try {
     const snap = await gitSnapshot();
@@ -1290,7 +1743,9 @@ async function commitDone(id, message, push) {
       return { error: 'commitFail', detail: r.err.slice(-1500) };
     }
     const sha = (await gitWrite(['rev-parse', '--short', 'HEAD'])).out.trim();
-    m.params = { ...m.params, commit: { sha, message: text, count: files.length } };
+    dropUndo(m.params.undo);
+    const { undo, ...kept } = m.params;
+    m.params = { ...kept, commit: { sha, message: text, count: files.length } };
     upd(m);
     if (state.wf && state.wf.doneId === m.id) { state.wf.commit = { sha, files }; save(); }
     if (push) await pushCommit(m);
@@ -1335,6 +1790,7 @@ async function onMessage(text, to, images = []) {
     const m = [...state.messages].reverse().find((x) => x.kind === 'agent' && x.agent === a && x.status === 'running');
     if (to.includes(a) || (m && m.auto)) kills.push(killAgent(a));
   }
+  kills.push(killTest());
   await Promise.all(kills);
   // Nechaj prerušené kroky dokončiť ich stav (halted).
   await new Promise((r) => setTimeout(r, 0));
@@ -1412,6 +1868,31 @@ function onDecision(body) {
     return null;
   }
 
+  if (card.ctype === 'blocked') {
+    if (card.picked || w.waiting !== 'blocked' || w.cardId !== card.id) return 'decisionInvalid';
+    if (body.value === 'end') {
+      card.picked = 'end';
+      upd(card);
+      w.waiting = null;
+      delete w.base;
+      stopAuto();
+      // Ak už niečo zmenil, ponúkne sa komit alebo vrátenie.
+      if (w.files && w.files.length) track(finishWf(w));
+      else { state.wf = null; emitWf(); sys('endedNoChange'); }
+      return null;
+    }
+    const opt = card.options.find((o) => o.v === String(body.value));
+    const answer = body.value === 'own' ? str(body.text).slice(0, 4000) : opt ? opt.label : '';
+    if (!answer) return 'invalidChoice';
+    card.picked = opt ? opt.v : 'own';
+    card.answer = answer;
+    upd(card);
+    w.waiting = null;
+    w.notes = [...(w.notes || []), lang() === 'en' ? `Question: ${card.question}\nAnswer: ${answer}` : `Otázka: ${card.question}\nOdpoveď: ${answer}`];
+    track(card.phase === 'fix' ? fixStep(w, stopAuto()) : implement(w, w.implementer, stopAuto()));
+    return null;
+  }
+
   if (card.ctype === 'question') {
     if (w.waiting !== 'questions' || !(w.questions || []).includes(card.id) || card.picked) return 'decisionInvalid';
     const fids = card.fids || [card.fid];
@@ -1434,8 +1915,8 @@ function onDecision(body) {
 
 async function onStop() {
   stopAuto();
-  const any = AGENTS.some((a) => running[a]);
-  await Promise.all(AGENTS.map(killAgent));
+  const any = anyBusy();
+  await Promise.all([...AGENTS.map(killAgent), killTest()]);
   if (state.wf && !state.wf.waiting && state.wf.step !== 'done') { state.wf.halted = true; emitWf(); }
   if (any) sys('stopped');
   save();
@@ -1482,6 +1963,7 @@ async function deleteChat(id) {
   if (!meta) return null;
   fs.rmSync(chatPath(id), { force: true });
   chats.delete(id);
+  try { for (const n of fs.readdirSync(UNDO_DIR)) if (n.startsWith(id + '-')) dropUndo(n); } catch { /* žiadne zálohy */ }
   const used = new Set([...chats.values()].flatMap((c) => c.images));
   for (const img of meta.images) if (IMG_NAME.test(img) && !used.has(img)) fs.rmSync(imagePath(img), { force: true });
   emitChats();
@@ -1533,7 +2015,7 @@ async function setProject(p) {
   if (state.messages.length) return switchChat(emptyChat(abs));
   state.project = abs;
   state.sessions = { cl: null, cx: null };
-  emit({ t: 'project', project: abs, projectLabel: tilde(abs) });
+  emit({ t: 'project', project: abs, projectLabel: tilde(abs), tests: testsView() });
   save();
   return null;
 }
@@ -1793,13 +2275,18 @@ async function handler(req, res) {
       // Počas prepínania chatu sa neprijímajú zmeny, aby neskončili v nesprávnom chate.
       if (switching && !['/api/upload', '/api/lang', '/api/stop'].includes(p)) return send(res, 409, { error: 'switching' });
       if (p === '/api/message') {
+        const note = body.note === true;
         const to = Array.isArray(body.to) ? AGENTS.filter((a) => body.to.includes(a)) : [];
         const images = Array.isArray(body.images) ? body.images.map(String).filter((id) => IMG_NAME.test(id) && fs.existsSync(imagePath(id))).slice(0, MAX_IMAGES) : [];
         const text = str(body.text).slice(0, 100000) || (images.length ? (lang() === 'en' ? 'Look at the image.' : 'Pozri sa na obrázok.') : '');
-        if (!text || !to.length) return send(res, 400, { error: 'missingText' });
+        if (!text || (!to.length && !note)) return send(res, 400, { error: 'missingText' });
         if (body.project && path.resolve(untilde(str(body.project))) !== state.project) {
           const err = await setProject(body.project);
           if (err) return send(res, 400, { error: err });
+        }
+        if (note) {
+          const err = addNote(text, images);
+          return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
         }
         track(onMessage(text, to, images));
         return send(res, 200, { ok: true });
@@ -1832,8 +2319,8 @@ async function handler(req, res) {
         const err = await (p === '/api/new' ? newChat() : p === '/api/open' ? openChat(id) : deleteChat(id));
         return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
       }
-      if (p === '/api/commit' || p === '/api/push') {
-        const r = await (p === '/api/push' ? pushDone(body.id) : commitDone(body.id, body.message, body.push === true));
+      if (p === '/api/commit' || p === '/api/push' || p === '/api/undo') {
+        const r = await (p === '/api/push' ? pushDone(body.id) : p === '/api/undo' ? undoDone(body.id) : commitDone(body.id, body.message, body.push === true));
         return send(res, r.error ? 409 : 200, r);
       }
       if (p === '/api/fresh') {
@@ -1843,6 +2330,21 @@ async function handler(req, res) {
       if (p === '/api/review' || p === '/api/implement') {
         const err = await startFrom(body.id, p === '/api/implement');
         return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
+      }
+      if (p === '/api/resume') {
+        const err = await resumeWf();
+        return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
+      }
+      // Počkať na agenta, ktorý sa dlho neozval.
+      if (p === '/api/wait') {
+        const m = findMsg(str(body.id));
+        if (!m || m.kind !== 'agent' || m.status !== 'running' || !running[m.agent]) return send(res, 409, { error: 'decisionInvalid' });
+        running[m.agent].arm();
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/testcmd') {
+        setTestCommand(body.command);
+        return send(res, 200, { ok: true, tests: testsView() });
       }
       if (p === '/api/terminal') {
         const err = await openTerminal();
@@ -1883,6 +2385,7 @@ function killRunning() {
     const run = running[a];
     if (run) { try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { /* už skončil */ } }
   }
+  if (testRun) { try { process.kill(-testRun.proc.pid, 'SIGTERM'); } catch { /* už skončil */ } }
 }
 function shutdown() {
   killRunning();

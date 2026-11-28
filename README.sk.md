@@ -44,8 +44,8 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 2. **Napíš, čo chceš** – jednému agentovi alebo obom. Je to obyčajný chat.
 3. **Implementuj, alebo daj posúdiť** – pod odpoveďou sú dve tlačidlá. **Implementovať** návrh rovno naprogramuje a kontrolu kódu si potom môžeš vyžiadať. **Dať posúdiť** ho pošle druhému agentovi a pokračuje sa takto:
 4. **Rozhodni** – o sporných bodoch agenti najviac 3 kolá diskutujú. Ak sa nezhodnú, vyberieš ty alebo napíšeš vlastné riešenie.
-5. **Vyber, kto bude programovať** – druhý skontroluje zmeny. Chyby sa opravia, a ak niečo nie je jasné, agent sa ťa opýta. Ak nezmení žiadny súbor, môžeš mu odpovedať a programovanie sa spustí znova.
-6. **Komitni** – na konci si zmeny pozrieš a komitneš ich priamo z DUO, s pushom alebo bez neho.
+5. **Vyber, kto bude programovať** – druhý skontroluje zmeny. Chyby sa opravia a opravy sa ešte raz overia. Ak sa programátor niečo opýta, DUO počká na tvoju odpoveď. Ak nezmení žiadny súbor, môžeš mu odpovedať a programovanie sa spustí znova.
+6. **Komitni alebo vráť** – na konci si zmeny pozrieš a komitneš ich priamo z DUO (s pushom alebo bez neho), alebo ich vrátiš. Uvidíš tu aj nálezy, ktoré ostali otvorené.
 
 Pri výbere programátora mu môžeš pripísať poznámku. Po **Hotovo** začnú agenti ďalšiu správu s čistou pamäťou, aby sa šetrili tokeny; na karte sa to dá vypnúť.
 
@@ -53,12 +53,16 @@ Pri výbere programátora mu môžeš pripísať poznámku. Po **Hotovo** začn�
 
 - **Právo meniť súbory dáva DUO iba tomu, kto programuje,** a iba počas programovania a opráv. Ak máš v nastaveniach Claude Code alebo v projekte vlastné povolenia, platia navyše.
 - **Projekt maj v gite,** nech si zmeny vieš skontrolovať a vrátiť.
-- **Zastaviť** sa dá kedykoľvek. Správa počas automatického kroku ho tiež zastaví.
+- **Zastaviť** sa dá kedykoľvek. Správa počas automatického kroku ho tiež zastaví. Zastavený postup dokončíš tlačidlom **Pokračovať**.
+- **Doplnenie zadania:** keď DUO čaká alebo je postup zastavený, zaškrtni políčko nad písaním. Správu dostanú agenti v ďalších krokoch.
+- **Testy:** v paneli Projekt nastav príkaz (napr. `npm test`). DUO ho spustí po programovaní a po opravách. Beží bez sandboxu, s tvojimi právami.
+- **Tichý agent:** ak sa 10 minút neozve, vyberieš, či počkať, alebo ho zastaviť.
+- **Vrátiť zmeny** funguje v gite, kým ich nekomitneš a kým sa súbory odvtedy nezmenili. Súbory, ktoré git ignoruje, sa nezálohujú.
 - **História:** tlačidlo **+** začne nový chat a starý ostane uložený. Nájdeš ho pod hodinami vľavo hore, kde ho môžeš aj zmazať.
 - **Každý chat patrí k jednému projektu.** Keď projekt zmeníš, začne sa nový chat.
 - **Upozornenia:** keď agent skončí alebo čaká na teba a DUO nemáš pred sebou, macOS ťa upozorní.
 - **Spotreba:** pri každej odpovedi vidíš, koľko tokenov stála.
-- **Súbory a zmeny:** tlačidlo vpravo hore otvorí strom projektu a nekomitnuté zmeny z gitu. Iba na čítanie.
+- **Súbory a zmeny:** tlačidlo vpravo hore otvorí strom projektu a nekomitnuté zmeny z gitu. Strom a zmeny sú iba na čítanie.
 - **Terminál:** ikona `>_` vedľa cesty ho otvorí v priečinku projektu.
 - **Screenshot** vložíš do správy cez `Cmd+V`.
 - **Jazyk a vzhľad:** slovenčina alebo angličtina, svetlý alebo tmavý režim.
@@ -80,6 +84,8 @@ Pri výbere programátora mu môžeš pripísať poznámku. Po **Hotovo** začn�
 | `DUO_PORT` | port (predvolene `4545`) |
 | `DUO_HOME` | priečinok s dátami (predvolene `data/`) |
 | `DUO_NO_OPEN` | neotvárať prehliadač |
+| `DUO_IDLE_MS` | po akom tichu agenta upozorniť (predvolene 10 minút) |
+| `DUO_TEST_MS` | časový limit testov projektu (predvolene 10 minút) |
 | `CHROME` | cesta ku Chrome pre testy a snímky |
 
 - `server.js` – server, spúšťanie agentov, riadenie postupu
