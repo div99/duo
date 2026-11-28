@@ -132,7 +132,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
   const a = answer();
   const session = sid || crypto.randomUUID();
   if (tool === 'claude') {
-    out({ type: 'system', subtype: 'init', session_id: session, tools: [] });
+    out({ type: 'system', subtype: 'init', session_id: session, tools: [], model: 'claude-opus-5-5' });
     for (const [name, input] of a.acts || []) {
       await sleep(delay);
       out({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name, input }] }, session_id: session });
@@ -143,6 +143,12 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
     out({ type: 'rate_limit_event' });
     out({ type: 'result', subtype: 'success', is_error: false, result: a.text, session_id: session, usage: { input_tokens: 4, cache_creation_input_tokens: 2400, cache_read_input_tokens: 22000, output_tokens: 650 } });
   } else {
+    // Záznam relácie s modelom, ako ho zapisuje codex (iba do testovacieho CODEX_HOME).
+    if (process.env.CODEX_HOME) {
+      const dir = path.join(process.env.CODEX_HOME, 'sessions', '2026', '01', '01');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.appendFileSync(path.join(dir, `rollout-2026-01-01T00-00-00-${session}.jsonl`), JSON.stringify({ type: 'turn_context', payload: { model: 'gpt-6.1-sol' } }) + '\n');
+    }
     out({ type: 'thread.started', thread_id: session });
     out({ type: 'item.completed', item: { id: 'w', type: 'error', message: 'deprecated config warning' } });
     out({ type: 'turn.started' });

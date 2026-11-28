@@ -60,7 +60,7 @@ When choosing the implementer you can add a note. After **Done** the agents star
 - **History:** **+** starts a new chat and keeps the old one. Find it under the clock button at the top left, where you can also delete it.
 - **Every chat belongs to one project.** Changing the project starts a new chat.
 - **Notifications:** when an agent finishes or waits for you and DUO is not in front, macOS notifies you.
-- **Usage:** each answer shows how many tokens it took.
+- **Model and usage:** each answer shows which model wrote it and how many tokens it took.
 - **Files and changes:** the button at the top right opens the project tree and uncommitted git changes. Read only.
 - **Terminal:** the `>_` icon next to the path opens it in the project folder.
 - **Screenshots** go into a message with `Cmd+V`.

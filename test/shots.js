@@ -78,7 +78,7 @@ async function shot(cdp, name, { width, height, dark }) {
 (async () => {
   ctrl({ scenario: 'agree', pretty: true });
   const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
-    env: { ...process.env, HOME: TMP, DUO_HOME: path.join(TMP, 'home'), DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_CTRL: CTRL },
+    env: { ...process.env, HOME: TMP, DUO_HOME: path.join(TMP, 'home'), DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_CTRL: CTRL, CODEX_HOME: path.join(TMP, 'codex') },
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   await new Promise((resolve, reject) => { let o = ''; server.stdout.on('data', (d) => { o += d; if (/už beží/.test(o)) reject(new Error('port ' + PORT + ' je obsadený')); else if (/beží na/.test(o)) resolve(); }); });

@@ -49,6 +49,8 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 .hd{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:8px;margin-bottom:4px}
 .hd b{font-weight:600}
 .role{font-size:12px;color:var(--mute)}
+.model{font-size:11px;color:var(--mute);white-space:nowrap}
+.model:empty{display:none}
 .tok{font-size:12px;color:var(--mute);white-space:nowrap;margin-left:auto;font-variant-numeric:tabular-nums}
 .act{font-size:13px;color:var(--mute);border:0;background:none;padding:2px 0;display:flex;align-items:center;gap:6px;text-align:left}
 .act .sp{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--mute);border-top-color:transparent;animation:spin .8s linear infinite}
@@ -803,7 +805,7 @@ function build(m) {
   if (m.kind === 'sys' && m.key === 'done' && m.params && ['files', 'pending', 'undo', 'undone', 'open'].some((k) => m.params[k])) return doneCard(m);
   if (m.kind === 'sys') { el = frag('<div class="sys"></div>'); el.textContent = sysText(m); return el; }
   if (m.kind === 'agent') {
-    el = frag(`<div class="msg">${avatar(m.agent)}<div class="ag"><div class="hd"><b>${N[m.agent]}</b><span class="role"></span><span class="tok" hidden></span></div><button class="act" type="button" aria-expanded="false"><span class="sp" aria-hidden="true"></span><span class="lbl"></span></button><div class="log"></div><div class="txt"></div><div class="xtra"></div></div></div>`);
+    el = frag(`<div class="msg">${avatar(m.agent)}<div class="ag"><div class="hd"><b>${N[m.agent]}</b><span class="model"></span><span class="role"></span><span class="tok" hidden></span></div><button class="act" type="button" aria-expanded="false"><span class="sp" aria-hidden="true"></span><span class="lbl"></span></button><div class="log"></div><div class="txt"></div><div class="xtra"></div></div></div>`);
     const agent = m;
     el.querySelector('.ag').append(copyRow(() => stripDuo((S.msgs.get(agent.id) || agent).text)));
     const act = el.querySelector('.act'), log = el.querySelector('.log');
@@ -954,8 +956,16 @@ function diffHtml(rows) {
   }).join('\n')}</div>`;
 }
 
+// claude-opus-5-5 → Opus 5.5; ostatné názvy sa ukážu tak, ako ich nástroj hlási.
+function modelName(id) {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?/.exec(id || '');
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? '.' + m[3] : ''}` : id || '';
+}
 function updateAgent(el, m) {
   const hd = el.querySelector('.hd'), act = el.querySelector('.act'), lbl = el.querySelector('.lbl'), log = el.querySelector('.log'), txt = el.querySelector('.txt'), xtra = el.querySelector('.xtra');
+  const model = el.querySelector('.model');
+  model.textContent = modelName(m.model);
+  model.title = m.model || '';
   el.querySelector('.role').textContent = m.role ? T().role[m.role] || m.role : '';
   const tok = el.querySelector('.tok'), u = m.status !== 'running' && m.usage;
   tok.hidden = !u;

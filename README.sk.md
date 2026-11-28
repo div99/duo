@@ -60,7 +60,7 @@ Pri výbere programátora mu môžeš pripísať poznámku. Po **Hotovo** začn�
 - **História:** tlačidlo **+** začne nový chat a starý ostane uložený. Nájdeš ho pod hodinami vľavo hore, kde ho môžeš aj zmazať.
 - **Každý chat patrí k jednému projektu.** Keď projekt zmeníš, začne sa nový chat.
 - **Upozornenia:** keď agent skončí alebo čaká na teba a DUO nemáš pred sebou, macOS ťa upozorní.
-- **Spotreba:** pri každej odpovedi vidíš, koľko tokenov stála.
+- **Model a spotreba:** pri každej odpovedi vidíš, ktorý model ju napísal a koľko tokenov stála.
 - **Súbory a zmeny:** tlačidlo vpravo hore otvorí strom projektu a nekomitnuté zmeny z gitu. Iba na čítanie.
 - **Terminál:** ikona `>_` vedľa cesty ho otvorí v priečinku projektu.
 - **Screenshot** vložíš do správy cez `Cmd+V`.

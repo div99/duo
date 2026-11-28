@@ -739,6 +739,40 @@ function claudeActivity(name, input = {}) {
 // Chyby: kľúč (text v jazyku rozhrania) + prípadne surový výstup procesu.
 const NOT_FOUND = { cl: { key: 'notFoundCl' }, cx: { key: 'notFoundCx' } };
 
+// Codex model vo výstupe neposiela, je iba v zázname jeho relácie (iba čítanie).
+const CODEX_HOME = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+const rollouts = new Map();
+async function findRollout(id) {
+  if (rollouts.has(id)) return rollouts.get(id);
+  // sessions/rok/mesiac/deň/rollout-…-<id>.jsonl, od najnovšieho dňa.
+  const walk = async (dir, depth) => {
+    const names = (await fs.promises.readdir(dir)).sort().reverse();
+    if (depth === 3) { const n = names.find((x) => x.endsWith(`-${id}.jsonl`)); return n ? path.join(dir, n) : null; }
+    for (const n of names) {
+      const found = /^\d+$/.test(n) ? await walk(path.join(dir, n), depth + 1) : null;
+      if (found) return found;
+    }
+    return null;
+  };
+  const file = await walk(path.join(CODEX_HOME, 'sessions'), 0);
+  if (file) rollouts.set(id, file);
+  return file;
+}
+async function codexModel(id) {
+  if (!/^[\w-]+$/.test(id || '')) return null;
+  try {
+    const file = await findRollout(id);
+    if (!file) return null;
+    const lines = (await fs.promises.readFile(file, 'utf8')).split('\n');
+    // Posledný ťah rozhoduje, model sa mohol medzitým zmeniť.
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes('"turn_context"')) continue;
+      try { const e = JSON.parse(lines[i]); if (e.type === 'turn_context' && e.payload.model) return String(e.payload.model).slice(0, 80); } catch { /* neúplný riadok */ }
+    }
+  } catch { /* záznam sa nenašiel */ }
+  return null;
+}
+
 // images: absolútne cesty k obrázkom. Codex ich dostane cez --image, Claude cez prístup k priečinku
 // (cesty sú v texte výzvy a Claude si ich prečíta nástrojom Read).
 function buildArgs(agent, prompt, write, sid, images = []) {
@@ -793,7 +827,7 @@ function addUsage(msg, u) {
   msg.usage = { in: a.in + u.in, cached: a.cached + u.cached, out: a.out + u.out };
 }
 
-// Spustí jeden proces. hooks: onText(t), onAct({label, detail}).
+// Spustí jeden proces. hooks: onText(t), onAct({label, detail}), onModel(názov).
 function execCli(agent, prompt, write, hooks, images = []) {
   return new Promise((resolve) => {
     const sid = state.sessions[agent];
@@ -828,11 +862,23 @@ function execCli(agent, prompt, write, hooks, images = []) {
     let buf = '';
     let usage = null;
     let settled = false;
+    // Záznam Codexu vzniká až po štarte, preto sa model skúša načítať niekoľkokrát.
+    let modelTimer = null;
+    const watchModel = (id, tries = 0) => {
+      modelTimer = setTimeout(async () => {
+        const model = await codexModel(id);
+        if (settled) return;
+        if (model) hooks.onModel(model); else if (tries < 10) watchModel(id, tries + 1);
+      }, 700);
+    };
 
     const handle = (ev) => {
       events++;
       if (agent === 'cl') {
-        if (ev.type === 'system' && ev.subtype === 'init' && ev.session_id) state.sessions.cl = ev.session_id;
+        if (ev.type === 'system' && ev.subtype === 'init' && ev.session_id) {
+          state.sessions.cl = ev.session_id;
+          if (ev.model && hooks.onModel) hooks.onModel(str(ev.model).slice(0, 80));
+        }
         else if (ev.type === 'assistant' && ev.message && Array.isArray(ev.message.content)) {
           for (const b of ev.message.content) {
             if (b.type === 'text' && b.text && b.text.trim()) { texts.push(b.text); hooks.onText(b.text); }
@@ -846,7 +892,10 @@ function execCli(agent, prompt, write, hooks, images = []) {
           else finalText = typeof ev.result === 'string' ? ev.result : null;
         }
       } else {
-        if (ev.type === 'thread.started' && ev.thread_id) state.sessions.cx = ev.thread_id;
+        if (ev.type === 'thread.started' && ev.thread_id) {
+          state.sessions.cx = ev.thread_id;
+          if (hooks.onModel) watchModel(ev.thread_id);
+        }
         else if ((ev.type === 'item.started' || ev.type === 'item.completed') && ev.item) {
           const it = ev.item;
           if (ev.type === 'item.completed' && it.type === 'agent_message' && str(it.text)) { texts.push(it.text); hooks.onText(it.text); }
@@ -887,6 +936,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
       if (settled) return;
       settled = true;
       clearTimeout(quiet);
+      clearTimeout(modelTimer);
       if (hooks.onIdle) hooks.onIdle(false);
       if (running[agent] === run) running[agent] = null;
       emitBusy();
@@ -933,6 +983,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
     onText: (t) => { raw += (raw ? '\n\n' : '') + t; msg.text = stripDuo(raw); upd(msg); },
     onAct: (a) => { msg.label = a.label; if (msg.acts.length < 500) msg.acts.push(a.detail); upd(msg); },
     onLabel: (l) => { msg.label = l; upd(msg); },
+    onModel: (model) => { if (msg.model !== model) { msg.model = model; upd(msg); } },
     // idle: koľko minút sa agent neozval (0 = ozýva sa).
     onIdle: (quiet) => {
       const idle = quiet ? Math.max(1, Math.round(IDLE_MS / 60000)) : 0;
@@ -948,6 +999,10 @@ async function runAgent(agent, role, prompt, opts = {}) {
     r = await execCli(agent, prompt, opts.write, hooks, imgs);
   }
   addUsage(msg, r.usage);
+  if (agent === 'cx' && r.status !== 'error') {
+    const model = await codexModel(state.sessions.cx);
+    if (model) msg.model = model;
+  }
 
   const finish = (status, extra = {}) => {
     Object.assign(msg, { status }, extra);

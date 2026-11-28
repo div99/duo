@@ -34,7 +34,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function startServer(extra = {}) {
   return new Promise((resolve, reject) => {
-    const env = { ...process.env, DUO_HOME: HOME_DIR, DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_NO_ICONS: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_LOG: LOG, DUO_FAKE_CTRL: CTRL, ...extra };
+    const env = { ...process.env, DUO_HOME: HOME_DIR, DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_NO_ICONS: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_LOG: LOG, DUO_FAKE_CTRL: CTRL, CODEX_HOME: path.join(TMP, 'codex'), ...extra };
     const p = spawn(process.execPath, [path.join(ROOT, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
     let out = '';
     const t = setTimeout(() => reject(new Error('server sa nespustil: ' + out)), 5000);
@@ -729,6 +729,17 @@ async function setProject() {
     await decide({ id: lastCard(s, 'decision').id, value: 'cl' });
     return waitFor((s) => idle(s) && (lastCard(s, 'unchanged') || lastCard(s, 'blocked')) && s, 8000, 'karta bez zmien alebo otázka');
   }
+
+  await test('Model pri odpovedi: Claude z úvodnej udalosti, Codex zo záznamu relácie (aj počas práce)', async () => {
+    ctrl({ scenario: 'agree', delay: 2500 });
+    await post('/api/new');
+    await msg('Aký si model?', ['cl', 'cx']);
+    const running = await waitFor((s) => s.messages.filter((m) => m.kind === 'agent' && m.status === 'running' && m.model).length === 2 && s, 6000, 'model počas práce');
+    eq(running.messages.filter((m) => m.kind === 'agent').map((m) => `${m.agent}:${m.model}`).sort(), ['cl:claude-opus-5-5', 'cx:gpt-6.1-sol'], 'modely');
+    const s = await waitFor((s) => idle(s) && s, 10000, 'dobehli');
+    assert(s.messages.filter((m) => m.kind === 'agent').every((m) => m.model), 'model ostal');
+    ctrl({ scenario: 'agree' });
+  });
 
   await test('Bez zmeny súborov sa kontrola nespustí; odpoveď spustí programovanie znova', async () => {
     ctrl({ scenario: 'nochange' });

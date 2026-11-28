@@ -95,7 +95,7 @@ async function shot(cdp, name, { width, height, dark }) {
 
   ctrl({ scenario: 'stuck' });
   const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
-    env: { ...process.env, HOME: TMP, DUO_HOME: path.join(TMP, 'home'), DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_CTRL: CTRL, DUO_FAKE_TERMINAL: path.join(TMP, 'terminal.txt') },
+    env: { ...process.env, HOME: TMP, DUO_HOME: path.join(TMP, 'home'), DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_CTRL: CTRL, CODEX_HOME: path.join(TMP, 'codex'), DUO_FAKE_TERMINAL: path.join(TMP, 'terminal.txt') },
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   const started = await new Promise((resolve) => { let o = ''; server.stdout.on('data', (d) => { o += d; if (/už beží/.test(o)) resolve(false); else if (/beží na/.test(o)) resolve(true); }); server.on('exit', () => resolve(false)); });
@@ -334,6 +334,10 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.eval(`document.querySelector('.itx').click()`);
     await sleep(300);
     check(await cdp.eval(`${H}.hidden && document.getElementById('shade').hidden`), '390 px: po výbere sa panel zatvorí');
+
+    // Model menším sivým písmom vedľa mena.
+    const md = await cdp.eval(`(() => { const v = (a) => [...document.querySelectorAll('.msg .hd')].filter(h => h.querySelector('b').textContent === a).map(h => h.querySelector('.model').textContent).filter(Boolean).pop(); const e = [...document.querySelectorAll('.model')].find(x => x.textContent); return { cl: v('Claude'), cx: v('Codex'), size: getComputedStyle(e).fontSize, title: e.title }; })()`);
+    check(md.cl === 'Opus 5.5' && md.cx === 'gpt-6.1-sol' && md.size === '11px' && !!md.title, 'model pri odpovedi', JSON.stringify(md));
 
     // Spotreba tokenov pri odpovedi.
     const tok = await cdp.eval(`(() => { const t = [...document.querySelectorAll('.tok:not([hidden])')].pop(); return t ? { text: t.textContent, title: t.title } : null; })()`);
