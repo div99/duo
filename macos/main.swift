@@ -2,6 +2,7 @@
 // Zostavenie: ./macos/build.sh
 
 import Cocoa
+import UserNotifications
 import WebKit
 
 let env = ProcessInfo.processInfo.environment
@@ -10,7 +11,7 @@ let base = URL(string: "http://127.0.0.1:\(port)/")!
 let slovak = Locale.preferredLanguages.first?.hasPrefix("sk") ?? false
 func t(_ sk: String, _ en: String) -> String { slovak ? sk : en }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
+final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var web: WKWebView!
     var server: Process? // iba server, ktorý spustila táto appka
@@ -20,6 +21,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     func applicationDidFinishLaunching(_ notification: Notification) {
         buildMenu()
         buildWindow()
+        UNUserNotificationCenter.current().delegate = self
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
         // Ukončenie signálom (napr. pri odhlásení) musí zastaviť aj server.
         for number in [SIGTERM, SIGINT] {
             signal(number, SIG_IGN)
@@ -118,6 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         let config = WKWebViewConfiguration()
         // Záhlavie okna sa prispôsobí svetlému alebo tmavému režimu stránky.
         config.userContentController.add(self, name: "theme")
+        config.userContentController.add(self, name: "notify")
         config.userContentController.addUserScript(WKUserScript(
             source: """
             const send = () => webkit.messageHandlers.theme.postMessage(document.documentElement.dataset.theme || 'light');
@@ -142,7 +146,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "notify" { return notify(message.body) }
         window.appearance = NSAppearance(named: message.body as? String == "dark" ? .darkAqua : .aqua)
+    }
+
+    // Upozornenie, keď agent skončí alebo čaká – iba ak sa používateľ pozerá inam.
+    func notify(_ body: Any) {
+        guard !NSApp.isActive, let data = body as? [String: String] else { return }
+        let content = UNMutableNotificationContent()
+        content.title = data["title"] ?? "DUO"
+        content.body = data["body"] ?? ""
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "duo", content: content, trigger: nil))
+    }
+
+    // Klik na upozornenie otvorí okno DUO.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            NSApp.activate(ignoringOtherApps: true)
+            self.window.makeKeyAndOrderFront(nil)
+        }
+        done()
     }
 
     // Potvrdenia zo stránky (zmazanie chatu, odchod počas práce agenta).

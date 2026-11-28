@@ -132,11 +132,17 @@ textarea:focus-visible{outline:none}
 .donecard .dh span,.donecard .note{font-size:13px;color:var(--mute)}
 .donecard .note{margin:0 0 10px}
 .donecard .flist{font:12px/1.8 "Geist Mono",ui-monospace,Menlo,monospace;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 12px;margin-bottom:10px;max-height:180px;overflow:auto;overflow-wrap:anywhere}
-.donecard input{width:100%;font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:var(--bg);color:var(--ink);margin-bottom:10px;outline:none;transition:border-color .15s}
-.donecard input:focus,.donecard input:focus-visible{outline:none;border-color:var(--mute)}
+.donecard input[type=text]{width:100%;font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;background:var(--bg);color:var(--ink);margin-bottom:10px;outline:none;transition:border-color .15s}
+.donecard input[type=text]:focus,.donecard input[type=text]:focus-visible{outline:none;border-color:var(--mute)}
 .donecard .btns button.pri{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 .donecard .btns button:disabled{opacity:.5}
 .donecard .err{margin:10px 0 0}
+.donecard .fresh{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute);margin-top:10px;cursor:pointer}
+.donecard .fresh input{width:16px;height:16px;margin:0;flex:none;accent-color:var(--ink)}
+.donecard .dh:last-child,.donecard .note:last-child{margin-bottom:0}
+.notein{width:100%;font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-top:10px;background:var(--bg);color:var(--ink);outline:none;transition:border-color .15s}
+.notein:focus,.notein:focus-visible{outline:none;border-color:var(--mute)}
+.notein:disabled{color:var(--mute)}
 .rvbtn,.imbtn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--bg);border-radius:99px;padding:4px 14px 4px 4px;font-size:13px;min-height:32px;animation:in .22s;transition:border-color .15s}
 .rvbtn:hover,.imbtn:hover{border-color:var(--ink)}
 .rvbtn:disabled,.imbtn:disabled{opacity:.5;cursor:default}
@@ -339,6 +345,9 @@ const I18N = {
     checkBtn: (r) => (r === 'cx' ? 'Skontrolovať Codexom' : 'Skontrolovať Claudom'),
     nFiles: (n) => `${n} ${plSk(n, 'súbor', 'súbory', 'súborov')}`, showChanges: 'Zobraziť zmeny', commitOpen: 'Komitnúť…', commit: 'Komitnúť', cancel: 'Zrušiť', commitLabel: 'Správa komitu',
     preNote: 'Niektoré z týchto súborov mali nekomitnuté zmeny už predtým – komitnú sa aj tie.', committed: 'Komitnuté',
+    commitPush: 'Komitnúť a pushnúť', push: 'Pushnúť', pushNote: (x) => `Push pošle všetky nepushnuté komity vetvy na ${x.name} · ${x.url}`, pushed: (n) => `pushnuté na ${n}`, pushFailed: 'Push sa nepodaril.',
+    freshLabel: 'Ďalšia správa začne s čistou pamäťou agentov (šetrí tokeny)', noteHint: 'Poznámka pre programátora (nepovinné)…',
+    nWaiting: 'DUO čaká na tvoje rozhodnutie', nDone: 'Hotovo', nReply: (a) => `${N[a]} odpovedal`, nError: (a) => `${N[a]} skončil s chybou`,
     copy: 'Kopírovať', copied: 'Skopírované', removeImage: 'Odstrániť obrázok', image: 'Obrázok',
     tok: (i, o) => `vstup ${i} · výstup ${o}`, tokTitle: (i, c, o) => `Spotrebované tokeny: vstup ${i} (z toho z cache ${c}), výstup ${o}`,
     unchanged: (a) => `${N[a]} nezmenil žiadny súbor.`, unchangedHint: 'Odpovedz mu a programovanie sa spustí znova.', replyHint: 'Napíš odpoveď…', reviewAnyway: 'Skontrolovať aj tak', endNoChange: 'Ukončiť bez zmien',
@@ -358,7 +367,7 @@ const I18N = {
       agreeAfter: (p) => `Zhoda na všetkých bodoch po ${p.r} ${plSk(p.r, 'kole', 'kolách', 'kolách')}`,
       permission: (p) => `${N[p.a]} dostal povolenie upravovať súbory`,
       toReviewer: (p) => `${N[p.a]} prepnutý do roly code reviewer`,
-      done: () => 'Hotovo', stopped: () => 'Zastavené', endedNoChange: () => 'Postup ukončený bez zmien',
+      done: () => 'Hotovo', stopped: () => 'Zastavené', endedNoChange: () => 'Postup ukončený bez zmien', freshMemory: () => 'Agenti začali s čistou pamäťou',
       projectChanged: (p) => `Projekt zmenený na ${p.path}`, internalError: (p) => `Vnútorná chyba: ${p.msg}`,
     },
     err: {
@@ -370,7 +379,7 @@ const I18N = {
       decisionInvalid: 'Rozhodnutie už neplatí.', invalidChoice: 'Neplatná voľba.', cannotReview: 'Túto odpoveď sa nedá posúdiť.', missingText: 'Chýba text alebo príjemca.',
       pickerOpen: 'Okno na výber priečinka je už otvorené.', pickerMacOnly: 'Výber priečinka funguje iba na macOS.', pickerFail: 'Okno na výber priečinka sa nepodarilo otvoriť.',
       folderMissing: 'Priečinok neexistuje.', notFolder: 'Toto nie je priečinok.', noServer: 'Server neodpovedá.',
-      switching: 'Práve sa prepína chat, skús to znova.', nothingToCommit: 'V týchto súboroch nie je čo komitnúť.', commitNoMessage: 'Chýba správa komitu.', commitBusy: 'Počkaj, kým agent skončí.', commitFail: 'Komit sa nepodaril.', terminalMacOnly: 'Otvorenie Terminálu funguje iba na macOS.', terminalFail: 'Terminál sa nepodarilo otvoriť.', chatMissing: 'Chat sa nenašiel.',
+      switching: 'Práve sa prepína chat, skús to znova.', nothingToCommit: 'V týchto súboroch nie je čo komitnúť.', nothingToPush: 'Nie je čo pushnúť.', commitNoMessage: 'Chýba správa komitu.', commitBusy: 'Počkaj, kým agent skončí.', commitFail: 'Komit sa nepodaril.', terminalMacOnly: 'Otvorenie Terminálu funguje iba na macOS.', terminalFail: 'Terminál sa nepodarilo otvoriť.', chatMissing: 'Chat sa nenašiel.',
       imageType: 'Podporované sú obrázky PNG, JPG, GIF a WebP.', imageTooBig: 'Obrázok je väčší ako 10 MB.',
     },
   },
@@ -391,6 +400,9 @@ const I18N = {
     checkBtn: (r) => `Ask ${N[r]} to check the code`,
     nFiles: (n) => `${n} ${plEn(n, 'file', 'files')}`, showChanges: 'Show changes', commitOpen: 'Commit…', commit: 'Commit', cancel: 'Cancel', commitLabel: 'Commit message',
     preNote: 'Some of these files had uncommitted changes before – those get committed too.', committed: 'Committed',
+    commitPush: 'Commit and push', push: 'Push', pushNote: (x) => `Push sends all unpushed commits of the branch to ${x.name} · ${x.url}`, pushed: (n) => `pushed to ${n}`, pushFailed: 'The push failed.',
+    freshLabel: 'The next message starts with a clean agent memory (saves tokens)', noteHint: 'A note for the implementer (optional)…',
+    nWaiting: 'DUO is waiting for your decision', nDone: 'Done', nReply: (a) => `${N[a]} replied`, nError: (a) => `${N[a]} ended with an error`,
     copy: 'Copy', copied: 'Copied', removeImage: 'Remove image', image: 'Image',
     tok: (i, o) => `in ${i} · out ${o}`, tokTitle: (i, c, o) => `Tokens used: input ${i} (${c} from cache), output ${o}`,
     unchanged: (a) => `${N[a]} did not change any file.`, unchangedHint: 'Reply and the implementation will run again.', replyHint: 'Write your reply…', reviewAnyway: 'Review anyway', endNoChange: 'End without changes',
@@ -410,7 +422,7 @@ const I18N = {
       agreeAfter: (p) => `Agreement on all points after ${p.r} ${plEn(p.r, 'round', 'rounds')}`,
       permission: (p) => `${N[p.a]} got permission to edit files`,
       toReviewer: (p) => `${N[p.a]} switched to the code reviewer role`,
-      done: () => 'Done', stopped: () => 'Stopped', endedNoChange: () => 'Workflow ended without changes',
+      done: () => 'Done', stopped: () => 'Stopped', endedNoChange: () => 'Workflow ended without changes', freshMemory: () => 'The agents started with a clean memory',
       projectChanged: (p) => `Project changed to ${p.path}`, internalError: (p) => `Internal error: ${p.msg}`,
     },
     err: {
@@ -422,7 +434,7 @@ const I18N = {
       decisionInvalid: 'This decision is no longer valid.', invalidChoice: 'Invalid choice.', cannotReview: 'This answer cannot be reviewed.', missingText: 'Missing text or recipient.',
       pickerOpen: 'The folder picker is already open.', pickerMacOnly: 'The folder picker works only on macOS.', pickerFail: 'Could not open the folder picker.',
       folderMissing: 'The folder does not exist.', notFolder: 'This is not a folder.', noServer: 'The server does not respond.',
-      switching: 'The chat is being switched, try again.', nothingToCommit: 'There is nothing to commit in these files.', commitNoMessage: 'The commit message is missing.', commitBusy: 'Wait until the agent finishes.', commitFail: 'The commit failed.', terminalMacOnly: 'Opening Terminal works only on macOS.', terminalFail: 'Could not open Terminal.', chatMissing: 'The chat was not found.',
+      switching: 'The chat is being switched, try again.', nothingToCommit: 'There is nothing to commit in these files.', nothingToPush: 'There is nothing to push.', commitNoMessage: 'The commit message is missing.', commitBusy: 'Wait until the agent finishes.', commitFail: 'The commit failed.', terminalMacOnly: 'Opening Terminal works only on macOS.', terminalFail: 'Could not open Terminal.', chatMissing: 'The chat was not found.',
       imageType: 'Supported images are PNG, JPG, GIF and WebP.', imageTooBig: 'The image is larger than 10 MB.',
     },
   },
@@ -741,7 +753,7 @@ function build(m) {
     el.append(copyRow(() => m.text));
     return el;
   }
-  if (m.kind === 'sys' && m.key === 'done' && m.params && m.params.files) return doneCard(m);
+  if (m.kind === 'sys' && m.key === 'done' && m.params && (m.params.files || m.params.pending)) return doneCard(m);
   if (m.kind === 'sys') { el = frag('<div class="sys"></div>'); el.textContent = sysText(m); return el; }
   if (m.kind === 'agent') {
     el = frag(`<div class="msg">${avatar(m.agent)}<div class="ag"><div class="hd"><b>${N[m.agent]}</b><span class="role"></span><span class="tok" hidden></span></div><button class="act" type="button" aria-expanded="false"><span class="sp" aria-hidden="true"></span><span class="lbl"></span></button><div class="log"></div><div class="txt"></div><div class="xtra"></div></div></div>`);
@@ -791,49 +803,65 @@ function copyRow(getText) {
   return row;
 }
 
-// „Hotovo“ s nekomitnutými zmenami: prehľad, zobrazenie v paneli a komit.
+// „Hotovo“: prehľad zmien, zobrazenie v paneli, komit, push a voľba pamäte agentov.
+const drafts = new Map(); // rozpísaná správa komitu (kľúč = správa; otvorený formulár prežije prekreslenie)
 function doneCard(m) {
-  const { files, commit, message } = m.params;
-  const sum = (k) => files.reduce((n, f) => n + (f[k] || 0), 0);
+  const { files, commit, message, target, pending, fresh } = m.params;
   const el = frag('<div class="card donecard"></div>');
-  const head = (extra) => `<div class="dh"><b>${esc(T().sys.done())}</b>${extra}</div>`;
-  if (commit) {
-    el.innerHTML = head(`<span>${esc(T().committed)} <code>${esc(commit.sha)}</code> · ${esc(T().nFiles(commit.count))}</span>`) + `<div class="note">${esc(commit.message)}</div>`;
-    return el;
-  }
-  const stats = head(`<span>${esc(T().nFiles(files.length))} · <span class="add">+${sum('add')}</span>${sum('del') ? ` <span class="del">-${sum('del')}</span>` : ''}</span>`);
-  const closed = () => {
-    el.innerHTML = `${stats}<div class="btns"><button type="button" data-a="show">${esc(T().showChanges)}</button><button type="button" class="pri" data-a="open">${esc(T().commitOpen)}</button></div>`;
-  };
-  const form = () => {
-    const rows = files.map((f) => `<div>${esc(f.path)} &nbsp;<span class="add">+${f.add}</span>${f.del ? ` <span class="del">-${f.del}</span>` : ''}</div>`).join('');
-    el.innerHTML = `${stats}<div class="flist">${rows}</div>${files.some((f) => f.pre) ? `<p class="note">${esc(T().preNote)}</p>` : ''}<input type="text" aria-label="${esc(T().commitLabel)}" placeholder="${esc(T().commitLabel)}"><div class="btns"><button type="button" class="pri" data-a="commit">${esc(T().commit)}</button><button type="button" data-a="close">${esc(T().cancel)}</button></div>`;
-    const input = el.querySelector('input');
-    input.value = message || '';
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); run(); } });
-    input.focus();
-  };
-  const run = async () => {
-    const input = el.querySelector('input'), buttons = [...el.querySelectorAll('button')];
-    if (!input.value.trim()) { input.focus(); return; }
-    buttons.forEach((b) => { b.disabled = true; });
-    const r = await api('/api/commit', { id: m.id, message: input.value });
-    if (r.ok) return;
-    buttons.forEach((b) => { b.disabled = false; });
-    el.querySelector('.err')?.remove();
+  const head = (extra = '') => `<div class="dh"><b>${esc(T().sys.done())}</b>${extra}</div>`;
+  const memory = pending ? `<label class="fresh"><input type="checkbox"${fresh ? ' checked' : ''}><span>${esc(T().freshLabel)}</span></label>` : '';
+  const sum = (k) => (files || []).reduce((n, f) => n + (f[k] || 0), 0);
+  const stats = () => head(`<span>${esc(T().nFiles(files.length))} · <span class="add">+${sum('add')}</span>${sum('del') ? ` <span class="del">-${sum('del')}</span>` : ''}</span>`);
+  const showError = (r) => {
+    el.querySelector(':scope > .err')?.remove();
     const err = document.createElement('div');
     err.className = 'err';
     err.textContent = [r.error, r.detail].filter(Boolean).join('\n\n');
     el.append(err);
   };
+  const draw = () => {
+    if (commit) {
+      const where = commit.pushed ? ` · ${esc(T().pushed(commit.pushed))}` : '';
+      el.innerHTML = head(`<span>${esc(T().committed)} <code>${esc(commit.sha)}</code> · ${esc(T().nFiles(commit.count))}${where}</span>`) + `<div class="note">${esc(commit.message)}</div>`
+        + (commit.pushError ? `<div class="err">${esc(T().pushFailed)}\n\n${esc(commit.pushError)}</div>` : '')
+        + (!commit.pushed && target ? `<p class="note">${esc(T().pushNote(target))}</p><div class="btns"><button type="button" data-a="push">${esc(T().push)}</button></div>` : '') + memory;
+      return;
+    }
+    if (!files) { el.innerHTML = head() + memory; return; }
+    if (!drafts.has(m.id)) {
+      el.innerHTML = `${stats()}<div class="btns"><button type="button" data-a="show">${esc(T().showChanges)}</button><button type="button" class="pri" data-a="open">${esc(T().commitOpen)}</button></div>${memory}`;
+      return;
+    }
+    const rows = files.map((f) => `<div>${esc(f.path)} &nbsp;<span class="add">+${f.add}</span>${f.del ? ` <span class="del">-${f.del}</span>` : ''}</div>`).join('');
+    el.innerHTML = `${stats()}<div class="flist">${rows}</div>${files.some((f) => f.pre) ? `<p class="note">${esc(T().preNote)}</p>` : ''}<input type="text" aria-label="${esc(T().commitLabel)}" placeholder="${esc(T().commitLabel)}">${target ? `<p class="note">${esc(T().pushNote(target))}</p>` : ''}<div class="btns"><button type="button" class="pri" data-a="commit">${esc(T().commit)}</button>${target ? `<button type="button" data-a="commitpush">${esc(T().commitPush)}</button>` : ''}<button type="button" data-a="close">${esc(T().cancel)}</button></div>${memory}`;
+    const input = el.querySelector('input[type=text]');
+    input.value = drafts.get(m.id);
+    input.addEventListener('input', () => drafts.set(m.id, input.value));
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); run('/api/commit', false); } });
+  };
+  const run = async (url, push) => {
+    const input = el.querySelector('input[type=text]'), buttons = [...el.querySelectorAll('button')];
+    if (input && !input.value.trim()) { input.focus(); return; }
+    buttons.forEach((b) => { b.disabled = true; });
+    const r = await api(url, { id: m.id, message: input ? input.value : '', push });
+    if (r.ok) { drafts.delete(m.id); return; }
+    buttons.forEach((b) => { b.disabled = false; });
+    showError(r);
+  };
   el.addEventListener('click', (e) => {
     const a = e.target.closest('button[data-a]')?.dataset.a;
     if (a === 'show') showChange(files[0].path);
-    else if (a === 'open') { const stick = nearBottom(); form(); if (stick) toBottom(); }
-    else if (a === 'close') closed();
-    else if (a === 'commit') run();
+    else if (a === 'open') { const stick = nearBottom(); drafts.set(m.id, message || ''); draw(); el.querySelector('input[type=text]').focus(); if (stick) toBottom(); }
+    else if (a === 'close') { drafts.delete(m.id); draw(); }
+    else if (a === 'commit' || a === 'commitpush') run('/api/commit', a === 'commitpush');
+    else if (a === 'push') run('/api/push', false);
   });
-  closed();
+  el.addEventListener('change', async (e) => {
+    if (e.target.type !== 'checkbox') return;
+    const r = await api('/api/fresh', { id: m.id, on: e.target.checked });
+    if (!r.ok) { e.target.checked = !e.target.checked; showError(r); }
+  });
+  draw();
   return el;
 }
 
@@ -930,6 +958,7 @@ function updateCard(el, m) {
   let h = '';
   if (m.ctype === 'decision') {
     h = `<p>${esc(m.title || T().whoImplements)}</p><div class="btns">${m.options.map((o) => `<button type="button" data-v="${o.v}"${m.picked ? ' disabled' : ''}${m.picked === o.v ? ' class="pick"' : ''}>${o.agent ? avatar(o.agent) : ''}${esc(o.label || T().implements(o.agent))}</button>`).join('')}</div>`;
+    if (!m.picked || m.note) h += `<input type="text" class="notein" name="note" placeholder="${esc(T().noteHint)}" aria-label="${esc(T().noteHint)}"${m.picked ? ' disabled' : ''} value="${esc(m.note || '')}">`;
   } else if (m.ctype === 'question') {
     const done = !!m.picked;
     h = `<p><b>${esc(T().asks(m.agent))}</b> ${esc(m.question)}${m.fids && m.fids.length > 1 ? ` <span class="fids">${esc(m.fids.join(', '))}</span>` : ''}</p>`;
@@ -975,7 +1004,8 @@ function updateCard(el, m) {
     b.addEventListener('click', () => {
       const row = b.closest('.btns').dataset.row;
       const group = [...b.closest('.btns').querySelectorAll('button')];
-      decide(row ? { row, value: b.dataset.v } : { value: b.dataset.v }, group);
+      const note = el.querySelector('input[name=note]');
+      decide(row ? { row, value: b.dataset.v } : { value: b.dataset.v, note: note ? note.value : '' }, group);
     });
   });
   el.querySelectorAll(':scope > .rvbtn[data-v]').forEach((b) => b.addEventListener('click', () => decide({ value: b.dataset.v }, [b])));
@@ -1272,6 +1302,8 @@ async function send() {
   const text = ta.value.trim();
   const images = S.att.slice();
   if (!text && !images.length) return;
+  // Povolenie na upozornenia sa v prehliadači dá vyžiadať iba po akcii používateľa.
+  if (!appNotify() && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
   ta.value = '';
   S.att = [];
   renderAtt();
@@ -1279,6 +1311,38 @@ async function send() {
   const r = await api('/api/message', { text, to: S.sel, project: S.project, images });
   if (!r.ok) { ta.value = text; S.att = images; renderAtt(); grow(); ta.setAttribute('aria-invalid', 'true'); ta.title = r.error; setTimeout(() => { ta.removeAttribute('aria-invalid'); ta.title = ''; }, 3000); }
   ta.focus({ preventScroll: true });
+}
+
+// ---------- upozornenia ----------
+// DUO.app pošle upozornenie cez macOS, v prehliadači sa použijú upozornenia prehliadača.
+const appNotify = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.notify;
+let wasBusy = false, idleTimer = 0;
+function attention() {
+  const all = [...S.msgs.values()];
+  const waits = (m) => m.kind === 'card' && (m.ctype === 'summary' ? m.rows.some((r) => !r.picked) : ['decision', 'question', 'unchanged'].includes(m.ctype) && !m.picked);
+  if (S.wf && S.wf.active && !S.wf.done && all.some(waits)) return T().nWaiting;
+  let i = all.length - 1;
+  while (i >= 0 && !(all[i].kind === 'agent' || (all[i].kind === 'sys' && all[i].key === 'done'))) i--;
+  const m = all[i];
+  if (!m) return '';
+  if (m.kind === 'sys') return T().nDone;
+  if (m.status === 'error') return T().nError(m.agent);
+  return m.status === 'done' ? T().nReply(m.agent) : '';
+}
+function notify(title) {
+  if (!title) return;
+  const first = [...S.msgs.values()].find((m) => m.kind === 'user');
+  const body = String((first && first.text) || '').replace(/\s+/g, ' ').slice(0, 100);
+  if (appNotify()) { appNotify().postMessage({ title, body }); return; }
+  if (!('Notification' in window) || Notification.permission !== 'granted' || document.hasFocus()) return;
+  const n = new Notification(title, { body, icon: '/logo.svg' });
+  n.onclick = () => { window.focus(); n.close(); };
+}
+// Upozorní až keď agenti naozaj skončili, nie medzi krokmi postupu.
+function watchBusy() {
+  clearTimeout(idleTimer);
+  if (S.busy.cl || S.busy.cx) { wasBusy = true; return; }
+  if (wasBusy) idleTimer = setTimeout(() => { wasBusy = false; notify(attention()); }, 1500);
 }
 
 // ---------- živé udalosti ----------
@@ -1289,6 +1353,7 @@ function connect() {
     try { ev = JSON.parse(e.data); } catch { return; }
     if (ev.t === 'state') {
       S.project = ev.project; S.projectLabel = ev.projectLabel; S.busy = ev.busy; S.icons = ev.icons || S.icons;
+      clearTimeout(idleTimer); wasBusy = !!(ev.busy.cl || ev.busy.cx);
       LANG = ev.lang === 'en' ? 'en' : 'sk';
       applyStatic();
       S.chats = ev.chats || null; S.chat = ev.chat || '';
@@ -1298,7 +1363,7 @@ function connect() {
     else if (ev.t === 'msg') upsert(ev.m);
     else if (ev.t === 'wf') renderSteps(ev.wf);
     else if (ev.t === 'chats') { S.chats = ev.chats; S.chat = ev.chat; renderHist(); }
-    else if (ev.t === 'busy') { S.busy = ev.busy; renderIcons(); refreshReviewButtons(); refreshFiles(); }
+    else if (ev.t === 'busy') { S.busy = ev.busy; renderIcons(); refreshReviewButtons(); refreshFiles(); watchBusy(); }
     else if (ev.t === 'project') { S.project = ev.project; S.projectLabel = ev.projectLabel; renderProject(); refreshFiles(); }
     else if (ev.t === 'icons') { S.icons = ev.icons; renderIcons(); for (const [id, m] of S.msgs) { const el = els.get(id); if (el && (m.kind === 'agent' || m.kind === 'card')) { const n = build(m); el.replaceWith(n); els.set(id, n); } } }
   };

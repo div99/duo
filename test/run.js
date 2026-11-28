@@ -932,7 +932,85 @@ async function setProject() {
     let s = await waitFor(done(1), 8000, 'návrh');
     await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
     s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'hotovo');
-    eq(s.messages.filter((m) => m.key === 'done').pop().params, {}, 'bez súborov');
+    eq(s.messages.filter((m) => m.key === 'done').pop().params, { fresh: true, pending: true }, 'bez súborov');
+  });
+
+  // Nový chat v git projekte s priamou implementáciou až po „Hotovo“.
+  async function toDone(name, setup) {
+    const proj = path.join(TMP, name);
+    fs.mkdirSync(proj, { recursive: true });
+    const git = (...a) => execFileSync('git', a, { cwd: proj, stdio: ['ignore', 'pipe', 'pipe'] }).toString();
+    git('init', '-q', '-b', 'main'); git('config', 'user.name', 't'); git('config', 'user.email', 't@t'); git('config', 'commit.gpgsign', 'false');
+    fs.writeFileSync(path.join(proj, 'a.txt'), 'a\n'); git('add', '.'); git('commit', '-qm', 'init');
+    if (setup) setup(git, proj);
+    await post('/api/new');
+    eq((await post('/api/project', { path: proj })).status, 200, 'projekt');
+    await msg('Úloha.', ['cl']);
+    const s = await waitFor(done(1), 8000, 'návrh');
+    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
+    const after = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'hotovo');
+    return { git, proj, s: after, done: after.messages.filter((m) => m.key === 'done').pop() };
+  }
+
+  await test('Po „Hotovo“ čistá pamäť agentov; dá sa vypnúť', async () => {
+    ctrl({ scenario: 'agree' });
+    let r = await toDone('pamat1');
+    let before = calls().length;
+    await msg('Ďalšia úloha.', ['cl']);
+    let s = await waitFor((s) => idle(s) && calls().length > before && s.messages[s.messages.length - 1].status === 'done' && s, 8000, 'odpoveď');
+    eq(calls()[before].sid, null, 'nová relácia');
+    assert(s.messages.some((m) => m.key === 'freshMemory'), 'hlásenie');
+    eq(s.messages.find((m) => m.id === lastCard(r.s, 'offer').id).picked, 'stale', 'stará ponuka kontroly zrušená');
+    eq((await post('/api/fresh', { id: r.done.id, on: false })).status, 409, 'neskôr sa už nedá meniť');
+    r = await toDone('pamat2');
+    eq((await post('/api/fresh', { id: r.done.id, on: false })).status, 200, 'vypnutie');
+    before = calls().length;
+    await msg('Doplňujúca otázka.', ['cl']);
+    await waitFor((s) => idle(s) && calls().length > before && s.messages[s.messages.length - 1].status === 'done', 8000, 'odpoveď');
+    assert(calls()[before].sid, 'relácia pokračuje');
+    await stopServer(server);
+    server = await startServer();
+    eq(readJson('state.json').fresh, false, 'voľba sa pamätá');
+    r = await toDone('pamat3');
+    eq(r.done.params.fresh, false, 'ďalšie Hotovo ju preberie');
+    await post('/api/fresh', { id: r.done.id, on: true });
+  });
+
+  await test('Komitnúť a pushnúť; chyba pushu sa ukáže a dá sa zopakovať', async () => {
+    ctrl({ scenario: 'agree' });
+    const remote = path.join(TMP, 'vzdialeny.git');
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+    const r = await toDone('push1', (git) => { git('remote', 'add', 'origin', remote); git('push', '-qu', 'origin', 'main'); });
+    eq(r.done.params.target, { name: 'origin/main', url: remote }, 'cieľ pushu');
+    fs.renameSync(remote, remote + '.prec');
+    eq((await post('/api/commit', { id: r.done.id, message: 'S pushom', push: true })).status, 200, 'komit');
+    let c = (await state()).messages.find((m) => m.id === r.done.id).params.commit;
+    assert(!c.pushed && c.pushError, 'chyba pushu: ' + JSON.stringify(c));
+    fs.renameSync(remote + '.prec', remote);
+    eq((await post('/api/push', { id: r.done.id })).status, 200, 'push znova');
+    c = (await state()).messages.find((m) => m.id === r.done.id).params.commit;
+    eq([c.pushed, c.pushError], ['origin/main', undefined], 'pushnuté');
+    eq(execFileSync('git', ['log', '-1', '--format=%s'], { cwd: remote }).toString().trim(), 'S pushom', 'komit je vo vzdialenom');
+    eq((await post('/api/push', { id: r.done.id })).status, 409, 'druhýkrát nie');
+    const n = await toDone('push2');
+    eq(n.done.params.target, null, 'bez vzdialeného repozitára push nie je');
+    await post('/api/commit', { id: n.done.id, message: 'Bez pushu' });
+    eq((await state()).messages.find((m) => m.id === n.done.id).params.commit.pushed, undefined, 'iba komit');
+  });
+
+  await test('Poznámka pri výbere programátora ide do výziev', async () => {
+    ctrl({ scenario: 'agree' });
+    await post('/api/new');
+    await msg('Úloha.', ['cl']);
+    await waitFor(done(1), 8000, 'návrh');
+    await reviewBy('cx');
+    const s = await waitFor((s) => idle(s) && lastCard(s, 'decision') && s, 8000, 'karta');
+    const before = calls().length;
+    await decide({ id: lastCard(s, 'decision').id, value: 'cl', note: 'POZNAMKA-ZAOKRUHLI' });
+    await waitFor((s) => idle(s) && lastCard(s, 'question'), 8000, 'otázka');
+    const cs = calls().slice(before);
+    assert(['implement', 'codereview'].every((role) => cs.find((c) => c.role === role).prompt.includes('POZNAMKA-ZAOKRUHLI')), 'programátor aj kontrolór');
+    eq((await state()).messages.find((m) => m.id === lastCard(s, 'decision').id).note, 'POZNAMKA-ZAOKRUHLI', 'karta si ju pamätá');
   });
 
   await test('Chýbajúce CLI → chyba v chate', async () => {

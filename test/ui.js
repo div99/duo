@@ -431,9 +431,19 @@ async function shot(cdp, name, { width, height, dark }) {
     const after = await cdp.eval(`[...document.querySelectorAll('.donecard')].pop().textContent`);
     check(/Komitnuté [0-9a-f]{7}/.test(after) && execFileSync('git', ['log', '-1', '--format=%s'], { cwd: PROJ }).toString().trim() === 'Priama úloha', 'komit sa vytvoril', after);
 
+    // Voľba pamäte na karte Hotovo.
+    check(await cdp.eval(`(() => { const c = [...document.querySelectorAll('.donecard')].pop(); const b = c.querySelector('.fresh input'); return !!b && b.checked; })()`), 'Hotovo: voľba čistej pamäte je zapnutá');
+    // Upozornenie, keď agent skončí a okno nie je pred používateľom.
+    await cdp.eval(`window.__n = []; window.Notification = class { constructor(t, o) { window.__n.push(t + ' | ' + o.body); } close() {} static permission = 'granted'; }; document.hasFocus = () => false;`);
+
     await cdp.eval(`document.querySelector('.offer button').click()`);
     await waitFor((s) => idle(s) && s.messages.some((m) => m.role === 'codeReviewer'));
     await sleep(500);
+    await waitFor((s) => idle(s) && s.messages.some((m) => m.ctype === 'question'));
+    await sleep(2200);
+    const notes = await cdp.eval('window.__n');
+    check(notes.length === 1 && notes[0].startsWith('DUO čaká na tvoje rozhodnutie | Priama'), 'upozornenie iba raz, keď DUO čaká', JSON.stringify(notes));
+
     check(await cdp.eval(`!document.querySelector('.offer button') && [...document.querySelectorAll('.st')].map(s => s.classList.contains('skip') ? 1 : 0).join('') === '011000'`), 'po vyžiadaní kontroly tlačidlo zmizne a fázy kontroly ožijú');
 
     // Zoznam s nerovnomerným odsadením sa zobrazí celý.

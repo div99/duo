@@ -45,7 +45,9 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 3. **Implementuj, alebo daj posúdiť** – pod odpoveďou sú dve tlačidlá. **Implementovať** návrh rovno naprogramuje a kontrolu kódu si potom môžeš vyžiadať. **Dať posúdiť** ho pošle druhému agentovi a pokračuje sa takto:
 4. **Rozhodni** – o sporných bodoch agenti najviac 3 kolá diskutujú. Ak sa nezhodnú, vyberieš ty alebo napíšeš vlastné riešenie.
 5. **Vyber, kto bude programovať** – druhý skontroluje zmeny. Chyby sa opravia, a ak niečo nie je jasné, agent sa ťa opýta. Ak nezmení žiadny súbor, môžeš mu odpovedať a programovanie sa spustí znova.
-6. **Komitni** – na konci si zmeny pozrieš a komitneš ich priamo z DUO. Push DUO nerobí.
+6. **Komitni** – na konci si zmeny pozrieš a komitneš ich priamo z DUO, s pushom alebo bez neho.
+
+Pri výbere programátora mu môžeš pripísať poznámku. Po **Hotovo** začnú agenti ďalšiu správu s čistou pamäťou, aby sa šetrili tokeny; na karte sa to dá vypnúť.
 
 ## Čo sa hodí vedieť
 
@@ -54,6 +56,7 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 - **Zastaviť** sa dá kedykoľvek. Správa počas automatického kroku ho tiež zastaví.
 - **História:** tlačidlo **+** začne nový chat a starý ostane uložený. Nájdeš ho pod hodinami vľavo hore, kde ho môžeš aj zmazať.
 - **Každý chat patrí k jednému projektu.** Keď projekt zmeníš, začne sa nový chat.
+- **Upozornenia:** keď agent skončí alebo čaká na teba a DUO nemáš pred sebou, macOS ťa upozorní.
 - **Spotreba:** pri každej odpovedi vidíš, koľko tokenov stála.
 - **Súbory a zmeny:** tlačidlo vpravo hore otvorí strom projektu a nekomitnuté zmeny z gitu. Iba na čítanie.
 - **Terminál:** ikona `>_` vedľa cesty ho otvorí v priečinku projektu.

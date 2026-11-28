@@ -76,7 +76,8 @@ const untilde = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.joi
 const emptyChat = (project) => ({ id: crypto.randomBytes(8).toString('hex'), project, sessions: { cl: null, cx: null }, codexTotal: null, messages: [], wf: null, updated: 0 });
 
 // state = jazyk, počítadlo správ a otvorený chat.
-let state = { seq: 0, lang: 'sk', ...emptyChat(os.homedir()) };
+// fresh: po „Hotovo“ začnú agenti ďalšiu správu s čistou pamäťou.
+let state = { seq: 0, lang: 'sk', fresh: true, ...emptyChat(os.homedir()) };
 const LANGS = ['sk', 'en'];
 const lang = () => (state.lang === 'en' ? 'en' : 'sk');
 
@@ -143,6 +144,7 @@ function loadState() {
   if (!s) return;
   state.seq = Math.max(state.seq, s.seq || 0);
   if (LANGS.includes(s.lang)) state.lang = s.lang;
+  if (typeof s.fresh === 'boolean') state.fresh = s.fresh;
   if (typeof s.project === 'string') state.project = s.project;
   if (Array.isArray(s.messages)) {
     // Starší formát: jediný chat priamo v state.json. Presunie sa do histórie.
@@ -174,7 +176,7 @@ function saveNow() {
       chats.set(state.id, meta);
       if (changed) emitChats();
     }
-    writeJson(STATE_FILE, { v: 2, seq: state.seq, lang: state.lang, current: state.id, project: state.project });
+    writeJson(STATE_FILE, { v: 2, seq: state.seq, lang: state.lang, fresh: state.fresh, current: state.id, project: state.project });
   } catch (e) { process.stderr.write('DUO: stav sa nepodarilo uložiť: ' + e.message + '\n'); }
 }
 function save() { if (!saveTimer) saveTimer = setTimeout(saveNow, 200); }
@@ -374,7 +376,7 @@ function resultBlock(w, en) {
     out += `\n${head}\n${lines.join('\n')}\n`;
   }
   if (w.notes && w.notes.length) {
-    const head = en ? 'The user\'s replies during implementation (they take priority over everything above):' : 'Odpovede používateľa počas implementácie (majú prednosť pred všetkým vyššie):';
+    const head = en ? 'The user\'s notes and replies (they take priority over everything above):' : 'Poznámky a odpovede používateľa (majú prednosť pred všetkým vyššie):';
     out += `\n${head}\n${quote(w.notes.join('\n\n---\n\n'))}\n`;
   }
   return out;
@@ -1233,17 +1235,43 @@ async function finishWf(w) {
   const files = snap ? w.files.filter((f) => snap[f.path]).map((f) => ({ path: f.path, pre: f.pre, add: snap[f.path].add, del: snap[f.path].del })) : [];
   // Staršie „Hotovo“ toho istého postupu už neponúka akcie.
   const old = w.doneId && findMsg(w.doneId);
-  if (old && !old.params.commit) { old.params = {}; upd(old); }
+  if (old) { old.params = old.params.commit ? { ...old.params, pending: false } : {}; upd(old); }
+  const target = files.length ? await pushTarget() : null;
+  if (state.wf !== w) return;
   setStep(w, 'done');
-  w.doneId = sys('done', files.length ? { files, message: commitMessage(w) } : {}).id;
+  w.doneId = sys('done', { fresh: state.fresh, pending: true, ...(files.length ? { files, message: commitMessage(w), target } : {}) }).id;
 }
 
-// Komit iba súborov zo správy „Hotovo“. Nič neposiela na server (push nerobí).
+// Komit iba súborov zo správy „Hotovo“. Push iba na výslovné kliknutie.
 function gitWrite(args) {
   return new Promise((r) => execFile('git', ['--literal-pathspecs', ...args], { cwd: state.project, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 8e6, timeout: 60000 }, (e, out, err) => r({ ok: !e, out: String(out), err: str(err) || str(out) || (e && e.message) })));
 }
+// Heslo alebo token v adrese sa nikdy nezobrazí.
+const redact = (t) => String(t || '').replace(/\/\/[^/@\s]+@/g, '//');
+// Kam by išiel push aktuálnej vetvy; null, ak vetva nemá vzdialený náprotivok.
+async function pushTarget() {
+  const up = await gitWrite(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
+  if (!up.ok) return null;
+  const name = up.out.trim();
+  const url = await gitWrite(['remote', 'get-url', '--push', name.split('/')[0]]);
+  return url.ok ? { name, url: redact(url.out.trim()) } : null;
+}
+async function pushCommit(m) {
+  const target = await pushTarget();
+  const r = target ? await gitWrite(['push']) : { ok: false, err: lang() === 'en' ? 'The branch has no upstream.' : 'Vetva nemá nastavený vzdialený repozitár.' };
+  const { pushError, ...commit } = m.params.commit;
+  m.params = { ...m.params, target, commit: r.ok ? { ...commit, pushed: target.name } : { ...commit, pushError: redact(r.err).slice(-1500) } };
+  upd(m);
+}
 let committing = false;
-async function commitDone(id, message) {
+async function pushDone(id) {
+  const m = findMsg(String(id || ''));
+  if (!m || m.kind !== 'sys' || m.key !== 'done' || !m.params.commit || m.params.commit.pushed) return { error: 'nothingToPush' };
+  if (committing || AGENTS.some((a) => running[a])) return { error: 'commitBusy' };
+  committing = true;
+  try { await pushCommit(m); return { ok: true }; } finally { committing = false; }
+}
+async function commitDone(id, message, push) {
   const m = findMsg(String(id || ''));
   if (!m || m.kind !== 'sys' || m.key !== 'done' || !m.params.files || m.params.commit) return { error: 'nothingToCommit' };
   const text = str(message).slice(0, 5000);
@@ -1265,6 +1293,7 @@ async function commitDone(id, message) {
     m.params = { ...m.params, commit: { sha, message: text, count: files.length } };
     upd(m);
     if (state.wf && state.wf.doneId === m.id) { state.wf.commit = { sha, files }; save(); }
+    if (push) await pushCommit(m);
     return { ok: true, sha };
   } finally { committing = false; }
 }
@@ -1272,8 +1301,30 @@ async function commitDone(id, message) {
 // ---------------------------------------------------------------------------
 // Používateľské akcie
 
+// Prvá správa po „Hotovo“: ak je to zapnuté, agenti dostanú nové relácie.
+function startFreshIfDue() {
+  const done = [...state.messages].reverse().find((m) => m.kind === 'sys' && m.key === 'done');
+  if (!done || !done.params.pending) return;
+  done.params = { ...done.params, pending: false };
+  upd(done);
+  if (!done.params.fresh) return;
+  retireOffer();
+  state.sessions = { cl: null, cx: null };
+  state.codexTotal = null;
+  sys('freshMemory');
+}
+function setFresh(id, on) {
+  const m = findMsg(String(id || ''));
+  if (!m || m.kind !== 'sys' || m.key !== 'done' || !m.params.pending) return 'decisionInvalid';
+  state.fresh = !!on;
+  m.params = { ...m.params, fresh: state.fresh };
+  upd(m);
+  return null;
+}
+
 async function onMessage(text, to, images = []) {
   const ep = epoch;
+  startFreshIfDue();
   push({ kind: 'user', to, text, images });
   stopAuto();
   // Zastav automatické kroky a procesy agentov, ktorým ide nová správa.
@@ -1310,6 +1361,8 @@ function onDecision(body) {
     if (card.picked || w.waiting !== 'decision' || w.cardId !== card.id) return 'decisionInvalid';
     if (!AGENTS.includes(body.value)) return 'invalidChoice';
     card.picked = body.value;
+    const note = str(body.note).slice(0, 4000);
+    if (note) { card.note = note; w.notes = [...(w.notes || []), note]; }
     upd(card);
     track(implement(w, body.value, stopAuto()));
     return null;
@@ -1779,9 +1832,13 @@ async function handler(req, res) {
         const err = await (p === '/api/new' ? newChat() : p === '/api/open' ? openChat(id) : deleteChat(id));
         return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
       }
-      if (p === '/api/commit') {
-        const r = await commitDone(body.id, body.message);
+      if (p === '/api/commit' || p === '/api/push') {
+        const r = await (p === '/api/push' ? pushDone(body.id) : commitDone(body.id, body.message, body.push === true));
         return send(res, r.error ? 409 : 200, r);
+      }
+      if (p === '/api/fresh') {
+        const err = setFresh(body.id, body.on === true);
+        return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
       }
       if (p === '/api/review' || p === '/api/implement') {
         const err = await startFrom(body.id, p === '/api/implement');
