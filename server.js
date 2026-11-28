@@ -284,6 +284,8 @@ function stripDuo(text) {
 }
 
 const str = (v) => (v == null ? '' : String(v)).trim();
+// Označovač bodu alebo nálezu ide od agenta do rozhrania, preto má obmedzený tvar.
+const itemId = (v) => (/^[A-Za-z0-9_-]{1,16}$/.test(str(v)) ? str(v) : '');
 
 function parseDuo(text, kind) {
   const src = String(text || '');
@@ -300,7 +302,7 @@ function parseDuo(text, kind) {
     if (!Array.isArray(o.points)) return null;
     const points = [];
     for (const p of o.points) {
-      if (!p || typeof p !== 'object' || !str(p.id)) return null;
+      if (!p || typeof p !== 'object' || !itemId(p.id)) return null;
       const st = str(p.status).toLowerCase();
       if (st !== 'agree' && st !== 'disagree') return null;
       points.push({ id: str(p.id), title: str(p.title), status: st, position: str(p.position) });
@@ -312,7 +314,7 @@ function parseDuo(text, kind) {
     if (!Array.isArray(o.findings)) return null;
     const findings = [];
     for (const f of o.findings) {
-      if (!f || typeof f !== 'object' || !str(f.id)) return null;
+      if (!f || typeof f !== 'object' || !itemId(f.id)) return null;
       let sev = str(f.severity).toLowerCase();
       if (!['high', 'medium', 'low'].includes(sev)) sev = 'medium';
       findings.push({ id: str(f.id), severity: sev, file: str(f.file), line: Number(f.line) || 0, title: str(f.title), text: str(f.text) });
@@ -323,7 +325,7 @@ function parseDuo(text, kind) {
     if (!Array.isArray(o.triage)) return null;
     const triage = [];
     for (const t of o.triage) {
-      if (!t || typeof t !== 'object' || !str(t.id)) return null;
+      if (!t || typeof t !== 'object' || !itemId(t.id)) return null;
       const d = str(t.decision).toLowerCase();
       if (!['fix', 'ask', 'skip'].includes(d)) return null;
       const options = Array.isArray(t.options) ? t.options.map(str).filter(Boolean).slice(0, 4) : [];
@@ -989,7 +991,10 @@ function execCli(agent, prompt, write, hooks, images = []) {
   });
 }
 
+// Každé zastavenie alebo nový beh zneplatní predchádzajúci, aj keď práve nebeží žiadny proces.
+const runs = { cl: 0, cx: 0 };
 async function killAgent(agent) {
+  runs[agent]++;
   const run = running[agent];
   if (!run) return;
   run.stopped = true;
@@ -1003,6 +1008,10 @@ async function killAgent(agent) {
 // opts: { write, expect: 'points'|'findings'|'triage', auto, filterIds }
 async function runAgent(agent, role, prompt, opts = {}) {
   if (running[agent]) await killAgent(agent);
+  const turn = ++runs[agent];
+  const auto = autoToken;
+  // Medzi procesmi (opakovanie, oprava formátu) sa overí, či beh ešte platí.
+  const cancelled = () => runs[agent] !== turn || (!!opts.auto && autoToken !== auto);
   const msg = push({ kind: 'agent', agent, role, status: 'running', label: 'working', acts: [], text: '', data: null, err: null, errKey: null, invalid: false, diff: null, auto: !!opts.auto });
   let raw = '';
   const hooks = {
@@ -1020,7 +1029,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
   const imgs = (opts.images || []).map(imagePath);
   let r = await execCli(agent, prompt, opts.write, hooks, imgs);
   // Neplatná relácia: skús raz znova bez --resume.
-  if (r.status === 'error' && r.usedSession && r.events === 0 && !String(r.error.key).startsWith('notFound')) {
+  if (r.status === 'error' && r.usedSession && r.events === 0 && !String(r.error.key).startsWith('notFound') && !cancelled()) {
     state.sessions[agent] = null;
     r = await execCli(agent, prompt, opts.write, hooks, imgs);
   }
@@ -1028,6 +1037,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
   if (agent === 'cx' && r.status !== 'error') {
     const model = await codexModel(state.sessions.cx);
     if (model) msg.model = model;
+    if (process.env.DUO_FAKE_SLOW_MODEL) await new Promise((done) => setTimeout(done, Number(process.env.DUO_FAKE_SLOW_MODEL)));
   }
 
   const finish = (status, extra = {}) => {
@@ -1050,6 +1060,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
 
   let parsed = parseDuo(raw, opts.expect);
   if (!parsed) {
+    if (cancelled()) return finish('stopped');
     msg.label = 'fixingFormat';
     upd(msg);
     const r2 = await execCli(agent, P().repair(opts.expect), false, { onText: () => {}, onAct: hooks.onAct, onLabel: () => {}, onIdle: hooks.onIdle });
@@ -1127,12 +1138,21 @@ function reviewContext(m, A, R) {
   const seen = Object.fromEntries([A, R].map((a) => [a, asks.filter((x) => x.to.includes(a)).flatMap((x) => x.images || [])]));
   return { task: clipTask(asks.map((x) => x.text), 12000), earlier: newestTexts(earlier, 8000), images, seen };
 }
-// Obrázky zo zadania, ktoré agent ešte nevidel.
+// Obrázky zo zadania, ktoré agent ešte nedostal.
 function unseenImages(w, a) {
   if (!w.images || !w.seen) return [];
   const list = w.images.filter((i) => !w.seen[a].includes(i) && fs.existsSync(imagePath(i)));
-  w.seen[a].push(...list);
   return list;
+}
+// Obrázok sa ráta za doručený, až keď agent beh dokončil.
+function markSeen(w, a, list) {
+  if (w.seen && list.length) w.seen[a].push(...list.filter((i) => !w.seen[a].includes(i)));
+}
+async function runStep(w, agent, role, prompt, opts) {
+  const images = unseenImages(w, agent);
+  const res = await runAgent(agent, role, prompt, { ...opts, images });
+  if (res.status === 'ok' || res.status === 'invalid') markSeen(w, agent, images);
+  return res;
 }
 
 // Ponuka kontroly kódu patrí k postupu; nový postup ju zruší.
@@ -1162,8 +1182,7 @@ async function startFrom(id, direct) {
   const dual = state.messages.slice(u + 1, e).some((x) => x.kind === 'agent' && x.agent === R && x.role === '' && x.status === 'done' && str(x.text));
   retireOffer();
   const context = reviewContext(m, A, R);
-  // seen0: pri pokračovaní zastaveného postupu sa obrázky pošlú znova.
-  state.wf = { id: newId(), direct, dual, step: 'proposal', author: A, reviewer: R, proposal: m.text, ...context, seen0: JSON.parse(JSON.stringify(context.seen)), authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
+  state.wf = { id: newId(), direct, dual, step: 'proposal', author: A, reviewer: R, proposal: m.text, ...context, authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
   if (direct) {
     m.role = 'author';
     upd(m);
@@ -1181,7 +1200,7 @@ async function startReview(tok, dual) {
   const am = findMsg(w.authorMsg);
   if (am && am.role !== 'author') { am.role = 'author'; upd(am); }
   setStep(w, 'review');
-  const res = await runAgent(R, 'reviewer', P().review({ w, dual }), { expect: 'points', auto: true, images: unseenImages(w, R) });
+  const res = await runStep(w, R, 'reviewer', P().review({ w, dual }), { expect: 'points', auto: true });
   if (!alive(tok, w, res)) return;
   const pts = res.parsed.points;
   w.points = pts.map((p) => ({ id: p.id, title: p.title || p.id, open: p.status === 'disagree', pos: { [R]: p.position, [w.author]: '' }, final: p.status === 'agree' ? p.position : null }));
@@ -1206,7 +1225,7 @@ async function discussion(w, tok) {
       const prompt = P().discuss({ w, me: a, round: r, points: open.map((p) => ({ id: p.id, title: p.title, pos: p.pos[o] })) });
       const ids = open.map((p) => p.id);
       const titles = Object.fromEntries(open.map((p) => [p.id, p.title]));
-      const res = await runAgent(a, 'discussion', prompt, { expect: 'points', auto: true, filterIds: ids, titles });
+      const res = await runStep(w, a, 'discussion', prompt, { expect: 'points', auto: true, filterIds: ids, titles });
       if (!alive(tok, w, res)) return;
       for (const rp of res.parsed.points) {
         const p = w.points.find((x) => x.id === rp.id && x.open);
@@ -1283,7 +1302,8 @@ async function gitSnapshot() {
   for (const [f, s] of Object.entries(map)) {
     try {
       const p = path.join(state.project, f), st = fs.statSync(p);
-      s.hash = st.size > 5e6 ? `${st.size}:${st.mtimeMs}` : crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex');
+      // Práva súboru patria k odtlačku, aby sa zistila aj samotná zmena chmod.
+      s.hash = `${st.mode & 0o777}:` + (st.size > 5e6 ? `${st.size}:${st.mtimeMs}` : crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex'));
     } catch { s.hash = ''; }
   }
   return map;
@@ -1316,16 +1336,19 @@ function changeSummary(before, after) {
 
 // Prvý zásah do súborov v tomto kroku: zapamätá sa stav pred ním (prežije zastavenie aj reštart),
 // aby opakovaný pokus videl všetky zmeny kroku.
-async function writeStep(w, tok, role, prompt, opts = {}) {
+async function writeStep(w, tok, role, prompt) {
   const retry = w.base !== undefined;
   const before = await gitSnapshot();
   if (!alive(tok, w)) return null;
+  noteOutsideEdits(w, before);
   if (!retry) w.base = before;
   await prepareUndo(w, before);
   if (!alive(tok, w)) return null;
   saveNow();
-  const res = await runAgent(w.implementer, role, prompt(retry), { write: true, auto: true, expect: 'status', ...opts });
+  const res = await runStep(w, w.implementer, role, prompt(retry), { write: true, auto: true, expect: 'status' });
   const after = await gitSnapshot();
+  // Stav po zásahu agenta: čo sa zmení pred ďalším krokom, upravil niekto iný.
+  w.mark = after;
   const base = w.base;
   const diff = base && after && changeSummary(base, after);
   const changed = base && after ? changedFiles(base, after) : null;
@@ -1339,7 +1362,7 @@ async function implement(w, I, tok) {
   w.waiting = null;
   setStep(w, 'implement');
   sys('permission', { a: I });
-  const step = await writeStep(w, tok, 'implementing', (retry) => P().implement({ w, retry }), { images: unseenImages(w, I) });
+  const step = await writeStep(w, tok, 'implementing', (retry) => P().implement({ w, retry }));
   if (!step) return;
   w.changed = step.changed;
   if (!alive(tok, w, step.res)) return;
@@ -1389,11 +1412,9 @@ async function codeReview(w, tok) {
   w.review = 'pending';
   delete w.fixReport;
   w.open = [];
-  // Kontrola vyžiadaná po „Hotovo“: ručné úpravy medzitým sa nesmú dostať do vrátenia.
-  if (w.undo) checkSealed(w);
   setStep(w, 'codereview');
   sys('toReviewer', { a: R });
-  const res = await runAgent(R, 'codeReviewer', P().codereview({ w }), { expect: 'findings', auto: true, images: unseenImages(w, R) });
+  const res = await runStep(w, R, 'codeReviewer', P().codereview({ w }), { expect: 'findings', auto: true });
   if (!alive(tok, w, res)) return;
   w.findings = res.parsed.findings;
   save();
@@ -1406,7 +1427,7 @@ const openItem = (f, why, reason = '') => ({ id: f.id, severity: f.severity, tit
 
 async function triage(w, tok) {
   setStep(w, 'triage');
-  const res = await runAgent(w.implementer, 'triaging', P().triage({ w }), { expect: 'triage', auto: true });
+  const res = await runStep(w, w.implementer, 'triaging', P().triage({ w }), { expect: 'triage', auto: true });
   if (!alive(tok, w, res)) return;
   w.triage = res.parsed.triage.filter((t) => w.findings.some((f) => f.id === t.id));
   // Závažný nález nesmie zmiznúť potichu.
@@ -1474,7 +1495,7 @@ async function afterFix(w, tok) {
 async function recheck(w, tok) {
   const R = other(w.implementer);
   setStep(w, 'recheck');
-  const res = await runAgent(R, 'rechecking', P().recheck({ w }), { expect: 'findings', auto: true });
+  const res = await runStep(w, R, 'rechecking', P().recheck({ w }), { expect: 'findings', auto: true });
   if (!alive(tok, w, res)) return;
   w.open = [...(w.open || []).filter((o) => !res.parsed.findings.some((f) => f.id === o.id)), ...res.parsed.findings.map((f) => openItem(f, 'unfixed', f.title ? f.text : ''))];
   w.review = 'done';
@@ -1505,7 +1526,6 @@ async function resumeWf() {
   };
   const run = steps[w.step];
   if (!run) return 'nothingToResume';
-  if (w.seen0) w.seen = JSON.parse(JSON.stringify(w.seen0));
   w.halted = false;
   sys('resumed');
   emitWf();
@@ -1526,7 +1546,7 @@ function fingerprint(rel) {
   try { st = fs.lstatSync(p); } catch { return 'missing'; }
   if (st.isSymbolicLink()) return 'link:' + fs.readlinkSync(p);
   if (!st.isFile()) return 'other';
-  return crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex');
+  return `${st.mode & 0o777}:` + crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex');
 }
 // w.undo: undefined = ešte nepripravené, null = vrátiť sa nedá, inak názov zálohy.
 async function prepareUndo(w, snapshot) {
@@ -1575,17 +1595,16 @@ const readManifest = (key) => { try { return JSON.parse(fs.readFileSync(undoPath
 function sealUndo(w) {
   const man = w.undo && w.files && w.files.length ? readManifest(w.undo) : null;
   if (!man || man.project !== state.project) return null;
-  man.after = Object.fromEntries(w.files.map((f) => [f.path, fingerprint(f.path)]));
-  writeJson(undoPath(w.undo, 'manifest.json'), man);
+  // Vrátenie by zmazalo aj ručnú úpravu niektorého zo súborov úlohy.
+  if (w.files.some((f) => (w.touched || []).includes(f.path))) { dropUndo(w.undo); w.undo = null; return null; }
+  try {
+    man.after = Object.fromEntries(w.files.map((f) => [f.path, fingerprint(f.path)]));
+    writeJson(undoPath(w.undo, 'manifest.json'), man);
+  } catch (e) {
+    process.stderr.write('DUO: záloha: ' + e.message + '\n');
+    return null;
+  }
   return w.undo;
-}
-// Pokračovanie po „Hotovo“: ak súbory medzitým niekto upravil, vrátenie by túto úpravu zmazalo.
-function checkSealed(w) {
-  const man = readManifest(w.undo);
-  if (man && !man.after) return;
-  if (!man || Object.entries(man.after).some(([p, f]) => fingerprint(p) !== f)) { dropUndo(w.undo); w.undo = null; return; }
-  delete man.after;
-  writeJson(undoPath(w.undo, 'manifest.json'), man);
 }
 // Súbor v projekte, ktorého priečinok nevedie odkazom mimo projektu.
 function safeTarget(rel) {
@@ -1647,6 +1666,19 @@ async function undoDone(id) {
   } finally { committing = false; }
 }
 
+// Súbory zmenené mimo agenta od jeho posledného zásahu (napr. počas čakania na odpoveď).
+function noteOutsideEdits(w, now) {
+  if (!w.mark || !now) return;
+  const edited = changedFiles(w.mark, now).map((f) => f.path);
+  if (!edited.length) return;
+  w.touched = [...new Set([...(w.touched || []), ...edited])];
+  // Cudziu úpravu súboru, na ktorý agent nesiahol, mu nepripisujeme.
+  for (const p of edited) {
+    if (!w.base || (w.files || []).some((f) => f.path === p)) continue;
+    if (now[p]) w.base[p] = now[p]; else delete w.base[p];
+  }
+}
+
 // Predvolená správa komitu: prvý riadok zadania.
 function commitMessage(w) {
   const line = str((w.task && w.task[0]) || '').split('\n')[0].replace(/\s+/g, ' ').replace(/[.\s]+$/, '');
@@ -1655,8 +1687,11 @@ function commitMessage(w) {
 // Hotovo: ak ostali nekomitnuté zmeny, správa nesie ich zoznam (rozhranie ponúkne komit).
 async function finishWf(w) {
   w.waiting = null;
+  if (process.env.DUO_FAKE_FAIL && fs.existsSync(process.env.DUO_FAKE_FAIL)) throw new Error('simulated failure');
   const snap = w.files && w.files.length ? await gitSnapshot() : null;
   if (state.wf !== w) return;
+  noteOutsideEdits(w, snap);
+  if (snap) w.mark = snap;
   const files = snap ? w.files.filter((f) => snap[f.path]).map((f) => ({ path: f.path, pre: f.pre, add: snap[f.path].add, del: snap[f.path].del })) : [];
   // Staršie „Hotovo“ toho istého postupu už neponúka akcie.
   const old = w.doneId && findMsg(w.doneId);
@@ -1664,7 +1699,7 @@ async function finishWf(w) {
   const target = files.length ? await pushTarget() : null;
   if (state.wf !== w) return;
   // Po komite sa už nevracia (zmeny sú v histórii).
-  const undo = w.commit ? null : sealUndo(w);
+  const undo = w.commit || (w.files && w.files.length && !snap) ? null : sealUndo(w);
   setStep(w, 'done');
   w.doneId = sys('done', {
     fresh: state.fresh, pending: true,
@@ -1773,7 +1808,6 @@ async function onMessage(text, to, images = []) {
     if (images.length) {
       w.images = [...(w.images || []), ...images];
       w.seen ||= { cl: [], cx: [] };
-      for (const a of to) w.seen[a].push(...images);
     }
   }
   stopAuto();
@@ -1793,7 +1827,10 @@ async function onMessage(text, to, images = []) {
   // Správa je vždy rozhovor. Posúdenie sa spúšťa iba tlačidlom pod odpoveďou.
   if (inTask) {
     // Odpoveď počas úlohy nie je nový návrh, karty a „Pokračovať“ ostávajú platné.
-    await Promise.all(to.map((a) => runAgent(a, '', P().free({ text }), { images, reply: 'answer' })));
+    await Promise.all(to.map(async (a) => {
+      const res = await runAgent(a, '', P().free({ text }), { images, reply: 'answer' });
+      if (res.status === 'ok') markSeen(w, a, images);
+    }));
     return;
   }
   const dual = to.length === 2;
@@ -1914,6 +1951,7 @@ async function onStop() {
 
 // Odchod z otvoreného chatu: zastaví agentov, uloží ho a otvorí ďalší.
 async function switchChat(next) {
+  if (committing) return 'commitBusy';
   if (switching) return 'switching';
   switching = true;
   try {
@@ -2009,7 +2047,11 @@ function openTerminal() {
 }
 
 async function setProject(p) {
-  const abs = path.resolve(untilde(str(p)));
+  if (committing) return 'commitBusy';
+  // Prázdna alebo relatívna cesta by ukázala na priečinok samotného DUO.
+  const typed = untilde(str(p));
+  if (!path.isAbsolute(typed)) return 'folderMissing';
+  const abs = path.resolve(typed);
   let st;
   try { st = fs.statSync(abs); } catch { return 'folderMissing'; }
   if (!st.isDirectory()) return 'notFolder';
@@ -2026,6 +2068,8 @@ async function setProject(p) {
 function fail(e) {
   process.stderr.write('DUO: ' + (e && e.stack || e) + '\n');
   sys('internalError', { msg: String(e && e.message || e) });
+  const w = state.wf;
+  if (w && !w.waiting && w.step !== 'done' && w.step !== 'proposal') { w.halted = true; emitWf(); }
 }
 
 // ---------------------------------------------------------------------------
@@ -2281,6 +2325,8 @@ async function handler(req, res) {
       const body = await readBody(req, p === '/api/upload' ? 15e6 : 1e6);
       // Počas prepínania chatu sa neprijímajú zmeny, aby neskončili v nesprávnom chate.
       if (switching && !['/api/upload', '/api/lang', '/api/stop'].includes(p)) return send(res, 409, { error: 'switching' });
+      // Kým beží komit, push alebo vrátenie, ďalšie git príkazy musia ostať v tom istom projekte.
+      if (committing && !['/api/upload', '/api/lang', '/api/stop'].includes(p)) return send(res, 409, { error: 'commitBusy' });
       if (p === '/api/message') {
         const to = Array.isArray(body.to) ? AGENTS.filter((a) => body.to.includes(a)) : [];
         const images = Array.isArray(body.images) ? body.images.map(String).filter((id) => IMG_NAME.test(id) && fs.existsSync(imagePath(id))).slice(0, MAX_IMAGES) : [];

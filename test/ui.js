@@ -331,6 +331,41 @@ async function shot(cdp, name, { width, height, dark }) {
     const opened = path.join(TMP, 'terminal.txt');
     check(fs.existsSync(opened) && fs.readFileSync(opened, 'utf8') === PROJ, 'ikona Terminálu otvorí priečinok projektu');
 
+    // Odoslanie počká na nahratie obrázka; text spolu s obrázkom sa vloží; chyba je viditeľná.
+    const paste = await cdp.eval(`(async () => {
+      const original = window.fetch;
+      window.fetch = (url, ...a) => (url === '/api/upload' ? new Promise((r) => setTimeout(r, 700)).then(() => original(url, ...a)) : original(url, ...a));
+      const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0));
+      const make = (text) => { const dt = new DataTransfer(); dt.items.add(new File([png], 'a.png', { type: 'image/png' })); if (text) dt.setData('text/plain', text); return new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }); };
+      const t = document.getElementById('ta');
+      const mixed = make('text'), only = make('');
+      t.value = 'S obrázkom'; t.dispatchEvent(new Event('input'));
+      t.dispatchEvent(only);
+      t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 1500));
+      const sent = [...document.querySelectorAll('.msg.me')].pop();
+      const result = { only: only.defaultPrevented, text: sent.querySelector('.utxt').textContent, images: sent.querySelectorAll('.uimgs img').length, left: document.querySelectorAll('#att .th').length };
+      t.dispatchEvent(mixed);
+      result.mixed = mixed.defaultPrevented;
+      await new Promise((r) => setTimeout(r, 1000));
+      document.querySelector('#att .thx').click();
+      window.fetch = (url, ...a) => (url === '/api/message' ? Promise.resolve(new Response('{"error":"switching"}', { status: 409 })) : original(url, ...a));
+      t.value = 'Neodošle sa'; t.dispatchEvent(new Event('input'));
+      document.getElementById('send').click();
+      await new Promise((r) => setTimeout(r, 300));
+      const box = document.getElementById('compErr');
+      result.error = box.getBoundingClientRect().height > 0 ? box.textContent : '';
+      result.kept = t.value;
+      window.fetch = original;
+      t.value = ''; t.dispatchEvent(new Event('input'));
+      result.cleared = box.hidden;
+      return result;
+    })()`);
+    check(paste.only && !paste.mixed && paste.text === 'S obrázkom' && paste.images === 1 && paste.left === 0, 'obrázok vložený tesne pred Enter sa odošle; text sa pri vkladaní nestratí', JSON.stringify(paste));
+    check(paste.error.includes('prepína') && paste.kept === 'Neodošle sa' && paste.cleared, 'chyba odoslania je viditeľná', JSON.stringify(paste));
+    await waitFor((s) => idle(s));
+    await sleep(400);
+
     // História chatov.
     const H = `document.getElementById('hist')`;
     const closed = await cdp.eval(`({ hidden: ${H}.hidden, btn: !document.getElementById('histBtn').hidden, left: document.querySelector('.top').getBoundingClientRect().left })`);

@@ -90,7 +90,9 @@ function answer() {
       if (scenario === 'nochange' && !prompt.includes('ODPOVED')) return { text: L('Môžem obnoviť súbory?', 'May I restore the files?') + done };
       // Náhodný obsah, aby každá implementácia znamenala zmenu.
       // touch: iba prepíše zadané súbory.
-      if (write && ctrl.touch) { for (const f of ctrl.touch) fs.writeFileSync(path.join(process.cwd(), f), crypto.randomUUID() + '\n'); }
+      // chmod: zmení iba práva súborov.
+      if (write && ctrl.chmod) { for (const f of ctrl.chmod) fs.chmodSync(path.join(process.cwd(), f), 0o755); }
+      else if (write && ctrl.touch) { for (const f of ctrl.touch) fs.writeFileSync(path.join(process.cwd(), f), crypto.randomUUID() + '\n'); }
       else if (write) fs.writeFileSync(path.join(process.cwd(), 'impl.txt'), `riadok 1\nriadok 2 ${crypto.randomUUID()}\n`);
       // ask: niečo zmení a popritom sa opýta; noblock: zabudne na blok so stavom.
       return { acts: [['Write', { file_path: path.join(process.cwd(), 'impl.txt') }], ['Bash', { command: 'npm test' }]], text: L('Hotovo. Testy: 3 z 3 prešli.', 'Done. The export streams row by row. Tests: 14 of 14 passed.', 'Hotovo. Export streamuje po riadkoch. Testy: 14 z 14 prešlo.') + (scenario === 'ask' && !prompt.includes('ODPOVED') ? ask() : scenario === 'noblock' ? '' : done) };

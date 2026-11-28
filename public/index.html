@@ -137,6 +137,8 @@ textarea:focus-visible{outline:none}
 .donecard .fresh{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--mute);margin-top:10px;cursor:pointer}
 .donecard .fresh input{width:16px;height:16px;margin:0;flex:none;accent-color:var(--ink)}
 .donecard .dh:last-child,.donecard .note:last-child{margin-bottom:0}
+.comperr{max-width:760px;margin:0 auto 8px}
+.comperr[hidden]{display:none}
 .flowbar{max-width:760px;margin:0 auto 8px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;color:var(--mute)}
 .flowbar[hidden]{display:none}
 .flowbar button,.idle button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 14px;min-height:36px;transition:border-color .15s}
@@ -305,6 +307,7 @@ textarea:focus-visible{outline:none}
 <main class="thread" id="thread" aria-live="polite"><div class="col" id="col"></div></main>
 <footer class="comp">
   <div class="flowbar" id="flowbar" hidden></div>
+  <div class="err comperr" id="compErr" role="alert" hidden></div>
   <div class="box">
     <div class="att" id="att" hidden></div>
     <div class="boxrow">
@@ -1018,7 +1021,7 @@ function updateAgent(el, m) {
 }
 
 function replyHtml(name, placeholder, disabled, value) {
-  return `<div class="reply"><input type="text" name="${name}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"${disabled ? ' disabled' : ''} value="${esc(value || '')}"><button class="send" type="button" data-send="${name}" aria-label="${esc(T().send)}"${disabled ? ' disabled' : ''}>${SEND_SVG}</button></div>`;
+  return `<div class="reply"><input type="text" name="${esc(name)}" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}"${disabled ? ' disabled' : ''} value="${esc(value || '')}"><button class="send" type="button" data-send="${esc(name)}" aria-label="${esc(T().send)}"${disabled ? ' disabled' : ''}>${SEND_SVG}</button></div>`;
 }
 
 function updateCard(el, m) {
@@ -1370,24 +1373,43 @@ function renderAtt() {
   }
 }
 const readAsDataURL = (file) => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
-ta.addEventListener('paste', async (e) => {
+// Chyba odoslania alebo obrázka sa ukáže nad poľom na písanie.
+function compError(text) {
+  const box = $('compErr');
+  box.textContent = text || '';
+  box.hidden = !text;
+}
+// uploads: rozbehnuté nahrávanie; odoslanie naň počká, aby obrázok v správe nechýbal.
+let uploads = Promise.resolve(), uploadFailed = 0;
+ta.addEventListener('paste', (e) => {
   const files = [...(e.clipboardData ? e.clipboardData.items : [])].filter((it) => it.kind === 'file' && it.type.startsWith('image/')).map((it) => it.getAsFile()).filter(Boolean);
   if (!files.length) return;
-  e.preventDefault();
-  for (const f of files) {
-    if (S.att.length >= 4) break;
-    const r = await api('/api/upload', { data: await readAsDataURL(f) });
-    if (r.ok) S.att.push(r.id); else { ta.title = r.error; }
-    renderAtt();
-    grow();
-  }
+  // Ak je v schránke aj text, vloží sa bežným spôsobom.
+  if (!e.clipboardData.getData('text/plain')) e.preventDefault();
+  compError('');
+  uploads = uploads.then(async () => {
+    for (const f of files) {
+      if (S.att.length >= 4) break;
+      const r = await api('/api/upload', { data: await readAsDataURL(f) });
+      if (r.ok) S.att.push(r.id); else { uploadFailed++; compError(r.error); }
+      renderAtt();
+      grow();
+    }
+  }).catch(() => { uploadFailed++; compError(apiErr('noServer')); });
 });
-ta.addEventListener('input', grow);
+ta.addEventListener('input', () => { compError(''); grow(); });
 ta.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
 sendBtn.addEventListener('click', send);
+let sending = false;
 async function send() {
+  if (sending) return;
+  sending = true;
+  const failed = uploadFailed;
+  try { await uploads; } finally { sending = false; }
+  // Obrázok sa nenahral: správa ostane v poli, nech sa neodošle bez neho.
+  if (failed !== uploadFailed) return;
   const text = ta.value.trim();
   const images = S.att.slice();
   if (!text && !images.length) return;
@@ -1397,8 +1419,9 @@ async function send() {
   S.att = [];
   renderAtt();
   grow();
+  compError('');
   const r = await api('/api/message', { text, to: S.sel, project: S.project, images });
-  if (!r.ok) { ta.value = text; S.att = images; renderAtt(); grow(); ta.setAttribute('aria-invalid', 'true'); ta.title = r.error; setTimeout(() => { ta.removeAttribute('aria-invalid'); ta.title = ''; }, 3000); }
+  if (!r.ok) { ta.value = text; S.att = images; renderAtt(); grow(); compError(r.error); }
   ta.focus({ preventScroll: true });
 }
 

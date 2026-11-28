@@ -791,6 +791,139 @@ async function setProject() {
     assert(fixes.length && fixes.every((p) => /^(Celú odpoveď píš po slovensky|Write the whole answer in English)/.test(p)), 'jazyk na začiatku výzvy na opravy');
   });
 
+  const donePill = (s) => s.messages.filter((m) => m.key === 'done').pop();
+  const read = (p) => fs.readFileSync(p, 'utf8');
+
+  await test('Označovač bodu od agenta nemôže niesť HTML', async () => {
+    const { parseDuo } = require(path.join(ROOT, 'server.js'));
+    const block = (o) => '```duo\n' + JSON.stringify(o) + '\n```';
+    const bad = 'P1" autofocus onfocus="x';
+    eq([parseDuo(block({ verdict: 'agree', points: [{ id: bad, status: 'agree' }] }), 'points'), parseDuo(block({ findings: [{ id: '<b>', text: 'x' }] }), 'findings'), parseDuo(block({ triage: [{ id: 'F'.repeat(17), decision: 'fix' }] }), 'triage')], [null, null, null], 'odmietnuté');
+    eq(parseDuo(block({ findings: [{ id: 'N1', text: 'x' }] }), 'findings').findings[0].id, 'N1', 'bežný prejde');
+  });
+
+  await test('Počas komitu sa neprepne chat ani projekt; prázdna cesta sa odmietne', async () => {
+    ctrl({ scenario: 'agree' });
+    const r = await toDone('zamok');
+    fs.writeFileSync(path.join(r.proj, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\nsleep 1.5\n', { mode: 0o755 });
+    const commit = post('/api/commit', { id: r.done.id, message: 'Pomalý komit' });
+    await sleep(500);
+    for (const [url, body] of [['/api/new', {}], ['/api/project', { path: PROJ }], ['/api/message', { text: 'x', to: ['cl'] }]]) {
+      const res = await post(url, body);
+      eq([res.status, res.json.error], [409, 'commitBusy'], url);
+    }
+    eq((await commit).status, 200, 'komit dobehol');
+    eq((await state()).project, r.proj, 'projekt ostal');
+    for (const bad of ['', '  ', 'relativna/cesta']) {
+      const res = await post('/api/project', { path: bad });
+      eq([res.status, res.json.error], [400, 'folderMissing'], JSON.stringify(bad));
+    }
+  });
+
+  await test('Ručná úprava počas čakania: cudzí súbor sa nepripíše agentovi, upravený súbor úlohy sa nevracia', async () => {
+    // Úprava iného súboru počas otázky agenta.
+    ctrl({ scenario: 'ask' });
+    await post('/api/new');
+    const proj = path.join(TMP, 'rucne1');
+    fs.mkdirSync(proj, { recursive: true });
+    const git = (...a) => execFileSync('git', a, { cwd: proj }).toString();
+    git('init', '-q'); git('config', 'user.name', 't'); git('config', 'user.email', 't@t'); git('config', 'commit.gpgsign', 'false');
+    fs.writeFileSync(path.join(proj, 'a.txt'), 'a\n'); git('add', '.'); git('commit', '-qm', 'init');
+    await post('/api/project', { path: proj });
+    await msg('Úloha.', ['cl']);
+    let s = await waitFor(done(1), 8000, 'návrh');
+    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
+    s = await waitFor((s) => idle(s) && lastCard(s, 'blocked') && s, 8000, 'otázka');
+    fs.writeFileSync(path.join(proj, 'a.txt'), 'moja úprava\n');
+    await decide({ id: lastCard(s, 'blocked').id, value: '0' });
+    // Odpoveď nesplní podmienku náhradného agenta, otázka príde znova; po druhej sa dokončí.
+    s = await waitFor((s) => idle(s) && lastCard(s, 'blocked') && s, 8000, 'druhá otázka');
+    await decide({ id: lastCard(s, 'blocked').id, value: 'own', text: 'ODPOVED: hotovo' });
+    s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'hotovo');
+    let d = donePill(s);
+    eq([d.params.files.map((f) => f.path), !!d.params.undo], [['impl.txt'], true], 'iba súbor agenta');
+    eq((await post('/api/undo', { id: d.id })).status, 200, 'vrátenie');
+    eq(read(path.join(proj, 'a.txt')), 'moja úprava\n', 'moja úprava ostala');
+    // Úprava súboru, ktorý menil agent, počas otázky z triedenia.
+    ctrl({ scenario: 'agree' });
+    const r = await toDone('rucne2');
+    await decide({ id: lastCard(r.s, 'offer').id, value: 'check' });
+    s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'otázka po kontrole');
+    fs.appendFileSync(path.join(r.proj, 'impl.txt'), 'ručne\n');
+    await decide({ id: lastCard(s, 'question').id, value: '0' });
+    s = await waitFor((s) => idle(s) && s.wf.done && s, 8000, 'hotovo');
+    d = donePill(s);
+    eq(d.params.undo, undefined, 'vrátenie sa neponúka');
+    assert(read(path.join(r.proj, 'impl.txt')).includes('ručne'), 'úprava ostala');
+  });
+
+  await test('Obrázok poslaný počas úlohy dostane aj agent pri opravách', async () => {
+    ctrl({ scenario: 'agree' });
+    const r = await toDone('obrazok');
+    await decide({ id: lastCard(r.s, 'offer').id, value: 'check' });
+    let s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'otázka');
+    const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const id = (await req('POST', '/api/upload', { data: png })).json.id;
+    await req('POST', '/api/message', { text: 'Takto to vyzerá.', to: ['cx'], images: [id] });
+    s = await waitFor((s) => idle(s) && s.messages[s.messages.length - 1].status === 'done' && s, 8000, 'odpoveď');
+    const before = calls().length;
+    await decide({ id: lastCard(s, 'question').id, value: '0' });
+    await waitFor((s) => idle(s) && s.wf.done, 8000, 'hotovo');
+    const fix = calls().slice(before).find((c) => c.role === 'fix');
+    assert(fix.tool === 'claude' && fix.prompt.includes(id), 'claude pri opravách dostal obrázok');
+    assert(!calls().slice(before).find((c) => c.role === 'recheck').args.some((a) => a.includes(id)), 'codex ho už dostal so správou');
+  });
+
+  await test('Zmena iba práv súboru sa zistí', async () => {
+    ctrl({ scenario: 'agree', chmod: ['skript.sh'] });
+    const r = await toDone('prava', (git, p) => {
+      fs.writeFileSync(path.join(p, 'skript.sh'), 'a\n'); git('add', '.'); git('commit', '-qm', 'skript');
+      fs.writeFileSync(path.join(p, 'skript.sh'), 'moja zmena\n');
+    });
+    eq(r.done.params.files.map((f) => f.path), ['skript.sh'], 'súbor v zozname');
+    eq((await post('/api/undo', { id: r.done.id })).status, 200, 'vrátenie');
+    eq([fs.statSync(path.join(r.proj, 'skript.sh')).mode & 0o111, read(path.join(r.proj, 'skript.sh'))], [0, 'moja zmena\n'], 'práva aj obsah ako predtým');
+    ctrl({ scenario: 'agree' });
+  });
+
+  await test('Vnútorná chyba: úloha ostane zastavená a dá sa dokončiť', async () => {
+    const flag = path.join(TMP, 'zlyhaj');
+    await stopServer(server);
+    server = await startServer({ DUO_FAKE_FAIL: flag });
+    ctrl({ scenario: 'agree' });
+    await post('/api/new');
+    await setProject();
+    await msg('Úloha.', ['cl']);
+    let s = await waitFor(done(1), 8000, 'návrh');
+    fs.writeFileSync(flag, '1');
+    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
+    s = await waitFor((s) => idle(s) && s.messages.some((m) => m.key === 'internalError') && s.wf.resumable && s, 8000, 'chyba a Pokračovať');
+    fs.rmSync(flag);
+    eq((await post('/api/resume')).status, 200, 'pokračovať');
+    await waitFor((s) => idle(s) && (s.wf.done || lastCard(s, 'unchanged')), 8000, 'dokončené');
+  });
+
+  await test('Stop po odpovedi Codexu nespustí opravnú výzvu', async () => {
+    await stopServer(server);
+    server = await startServer({ DUO_FAKE_SLOW_MODEL: '1200' });
+    ctrl({ scenario: 'invalid' });
+    await post('/api/new');
+    await setProject();
+    await msg('Úloha.', ['cl']);
+    await waitFor(done(1), 8000, 'návrh');
+    const before = calls().length;
+    await reviewBy('cx');
+    // Proces už skončil, správa ešte beží (číta sa model).
+    await waitFor((s) => calls().length > before && !s.busy.cx && s.messages.some((m) => m.role === 'reviewer' && m.status === 'running'), 8000, 'medzi procesmi');
+    await post('/api/stop');
+    const s = await waitFor((s) => idle(s) && s, 8000, 'zastavené');
+    await sleep(500);
+    eq([calls().slice(before).map((c) => c.role), s.messages.find((m) => m.role === 'reviewer').status], [['review'], 'stopped'], 'bez opravnej výzvy');
+    ctrl({ scenario: 'agree' });
+    await stopServer(server);
+    server = await startServer();
+  });
+
   await test('Bez zmeny súborov sa kontrola nespustí; odpoveď spustí úlohu znova', async () => {
     ctrl({ scenario: 'nochange' });
     let s = await toImplement('nic1');
@@ -1060,8 +1193,6 @@ async function setProject() {
   });
 
   // ---------- otázka agenta, pokračovanie, správy, vrátenie ----------
-  const donePill = (s) => s.messages.filter((m) => m.key === 'done').pop();
-  const read = (p) => fs.readFileSync(p, 'utf8');
 
   await test('Otázka agenta sa nestratí, aj keď popritom niečo zmenil', async () => {
     ctrl({ scenario: 'ask' });
