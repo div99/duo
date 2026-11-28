@@ -1,24 +1,24 @@
 #!/bin/bash
-# DUO – spustenie dvojklikom vo Finderi.
+# DUO – start by double-clicking in Finder.
 cd "$(dirname "$0")" || exit 1
 
-# Finder spúšťa skript s krátkou cestou PATH. Pridaj bežné priečinky.
+# Finder runs the script with a short PATH. Add the common folders.
 export PATH="$HOME/.local/bin:$HOME/.claude/local:$HOME/.npm-global/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
-# Načítaj nvm, ak existuje.
+# Load nvm if present.
 if ! command -v node >/dev/null 2>&1 && [ -s "$HOME/.nvm/nvm.sh" ]; then
   . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1
 fi
 
 if ! command -v node >/dev/null 2>&1; then
-  echo "Node.js sa nenašiel. Nainštaluj Node.js 18 alebo novší (https://nodejs.org) a spusti DUO znova."
-  read -r -p "Stlač Enter na zatvorenie okna…"
+  echo "Node.js was not found. Install Node.js 18 or newer (https://nodejs.org) and start DUO again."
+  read -r -p "Press Enter to close the window…"
   exit 1
 fi
 
 MAJOR="$(node -p 'process.versions.node.split(".")[0]')"
 if [ "$MAJOR" -lt 18 ]; then
-  echo "DUO potrebuje Node.js 18 alebo novší. Teraz máš $(node -v)."
-  read -r -p "Stlač Enter na zatvorenie okna…"
+  echo "DUO needs Node.js 18 or newer. You have $(node -v)."
+  read -r -p "Press Enter to close the window…"
   exit 1
 fi
 

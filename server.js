@@ -1,6 +1,6 @@
 'use strict';
-// DUO – jeden chat pre Claude Code CLI a Codex CLI.
-// Iba štandardná knižnica Node.js (18+).
+// DUO – one chat for Claude Code CLI and Codex CLI.
+// Only the Node.js standard library (18+).
 
 const http = require('http');
 const https = require('https');
@@ -12,13 +12,13 @@ const crypto = require('crypto');
 
 const PORT = Number(process.env.DUO_PORT) || 4545;
 const HOST = '127.0.0.1';
-// História sa ukladá v priečinku aplikácie (data/), nie v domovskom priečinku.
+// History is stored in the application folder (data/), not in the home folder.
 const DUO_HOME = process.env.DUO_HOME || path.join(__dirname, 'data');
-// state.json drží iba otvorený chat a jazyk, každý chat má vlastný súbor v chats/.
+// state.json holds only the open chat and the language; every chat has its own file in chats/.
 const STATE_FILE = path.join(DUO_HOME, 'state.json');
 const CHATS_DIR = path.join(DUO_HOME, 'chats');
 const CHAT_ID = /^[a-f0-9]{16}$/;
-// Obrázky vložené do správ (Cmd+V). Mažú sa spolu s chatom.
+// Images pasted into messages (Cmd+V). They are deleted together with the chat.
 const UPLOAD_DIR = path.join(DUO_HOME, 'uploads');
 const IMG_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 const IMG_NAME = /^[a-f0-9]{24}\.(png|jpg|gif|webp)$/;
@@ -28,9 +28,9 @@ const imagePath = (id) => path.join(UPLOAD_DIR, id);
 const PUB = path.join(__dirname, 'public');
 const ICON_DIR = path.join(PUB, 'icons');
 const MAX_ROUNDS = 3;
-// Po takomto tichu agenta DUO upozorní.
+// DUO warns after an agent has been silent for this long.
 const IDLE_MS = Number(process.env.DUO_IDLE_MS) || 10 * 60 * 1000;
-// Zálohy na „Vrátiť zmeny“: súbory, ktoré mali nekomitnuté zmeny pred zásahom agenta.
+// Backups for reverting changes: files that had uncommitted changes before the agent touched them.
 const UNDO_DIR = path.join(DUO_HOME, 'undo');
 const MAX_UNDO_BYTES = 50e6;
 const MAX_UNDO_FILES = 5000;
@@ -46,17 +46,17 @@ const ICON_SOURCES = {
   codex: 'https://cdn.jsdelivr.net/npm/simple-icons@v11/icons/openai.svg',
 };
 
-// Nástroje pre Claude. Iba implementujúci dostane právo upravovať súbory.
+// Tools for Claude. Only the implementing agent may edit files.
 const CL_READ_TOOLS = ['Read', 'Grep', 'Glob', 'LS', 'Bash(git diff:*)', 'Bash(git status:*)', 'Bash(git log:*)', 'Bash(git show:*)', 'Bash(git ls-files:*)', 'Bash(ls:*)'];
 const CL_WRITE_TOOLS = [...CL_READ_TOOLS, 'Edit', 'MultiEdit', 'Write', 'Bash(npm test:*)', 'Bash(npm run:*)', 'Bash(node --test:*)', 'Bash(mkdir:*)'];
 const CL_DENY_WHEN_READONLY = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash(git *--output*)'];
 
 // ---------------------------------------------------------------------------
-// Prostredie podprocesov
+// Child process environment
 
 function childEnv() {
   const env = { ...process.env };
-  // API kľúč v prostredí by prepísal prihlásenie cez predplatné.
+  // An API key in the environment would override the subscription login.
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
   delete env.CLAUDECODE;
@@ -78,17 +78,17 @@ const tilde = (p) => {
 const untilde = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
 
 // ---------------------------------------------------------------------------
-// Stav
+// State
 
 const emptyChat = (project) => ({ id: crypto.randomBytes(8).toString('hex'), project, sessions: { cl: null, cx: null }, codexTotal: null, messages: [], wf: null, updated: 0 });
 
-// state = jazyk, počítadlo správ a otvorený chat.
-// fresh: po „Hotovo“ začnú agenti ďalšiu správu s čistou pamäťou.
+// state = language, message counter and the open chat.
+// fresh: after a task is done, agents start the next message with a clean memory.
 let state = { seq: 0, lang: 'sk', fresh: true, ...emptyChat(os.homedir()) };
 const LANGS = ['sk', 'en'];
 const lang = () => (state.lang === 'en' ? 'en' : 'sk');
 
-// Zoznam uložených chatov pre históriu (id → popis).
+// Saved chats listed in the history (id → description).
 const chats = new Map();
 const chatPath = (id) => path.join(CHATS_DIR, id + '.json');
 const chatData = (c) => ({ id: c.id, project: c.project, sessions: c.sessions, codexTotal: c.codexTotal, messages: c.messages, wf: c.wf, updated: c.updated });
@@ -105,14 +105,14 @@ function chatMeta(c) {
 }
 function chatList() {
   const all = new Map(chats);
-  // Otvorený chat môže byť novší ako jeho uložený súbor.
+  // The open chat may be newer than its saved file.
   if (state.messages.length) all.set(state.id, chatMeta(state));
   return [...all.values()]
     .sort((a, b) => b.updated - a.updated)
     .map(({ images, ...m }) => ({ ...m, name: path.basename(m.project) || m.project, projectLabel: tilde(m.project) }));
 }
 
-// Procesy po reštarte servera už nebežia.
+// Processes are no longer running after a server restart.
 function normalizeChat(c) {
   for (const m of c.messages) {
     if (m.kind === 'agent' && m.status === 'running') m.status = 'stopped';
@@ -136,12 +136,12 @@ function readChat(id) {
     return c && c.id === id && Array.isArray(c.messages) ? normalizeChat(c) : null;
   } catch { return null; }
 }
-// Číslo správy musí byť jedinečné naprieč všetkými chatmi.
+// A message number must be unique across all chats.
 const maxSeq = (messages) => messages.reduce((n, m) => Math.max(n, parseInt(String(m.id).slice(1), 36) || 0), 0);
 
 function loadState() {
   let files = [];
-  try { files = fs.readdirSync(CHATS_DIR); } catch { /* zatiaľ žiadne chaty */ }
+  try { files = fs.readdirSync(CHATS_DIR); } catch { /* no chats yet */ }
   for (const f of files) {
     const id = f.replace(/\.json$/, '');
     const c = f.endsWith('.json') && CHAT_ID.test(id) ? readChat(id) : null;
@@ -150,19 +150,19 @@ function loadState() {
     state.seq = Math.max(state.seq, maxSeq(c.messages));
   }
   let s = null;
-  try { s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { /* nový stav */ }
+  try { s = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')); } catch { /* new state */ }
   if (!s) return;
   state.seq = Math.max(state.seq, s.seq || 0);
   if (LANGS.includes(s.lang)) state.lang = s.lang;
   if (typeof s.fresh === 'boolean') state.fresh = s.fresh;
   if (typeof s.project === 'string') state.project = s.project;
   if (Array.isArray(s.messages)) {
-    // Starší formát: jediný chat priamo v state.json. Presunie sa do histórie.
+    // Old format: a single chat directly in state.json. It is moved into the history.
     Object.assign(state, normalizeChat({ ...s, id: state.id, updated: 0 }));
   } else if (CHAT_ID.test(s.current)) {
     const c = readChat(s.current);
     if (c) Object.assign(state, c);
-    // Poškodený súbor chatu sa nesmie prepísať – ostane nové id.
+    // A damaged chat file must not be overwritten – a new id is kept.
     else if (!fs.existsSync(chatPath(s.current))) state.id = s.current;
   }
   saveNow();
@@ -178,7 +178,7 @@ let saveTimer = null;
 function saveNow() {
   clearTimeout(saveTimer); saveTimer = null;
   try {
-    // Prázdny chat sa do histórie neukladá. Chat sa zapíše skôr ako state.json.
+    // An empty chat is not saved. The chat is written before state.json.
     if (state.messages.length) {
       writeJson(chatPath(state.id), chatData(state));
       const meta = chatMeta(state);
@@ -187,7 +187,7 @@ function saveNow() {
       if (changed) emitChats();
     }
     writeJson(STATE_FILE, { v: 2, seq: state.seq, lang: state.lang, fresh: state.fresh, current: state.id, project: state.project });
-  } catch (e) { process.stderr.write('DUO: stav sa nepodarilo uložiť: ' + e.message + '\n'); }
+  } catch (e) { process.stderr.write('DUO: could not save the state: ' + e.message + '\n'); }
 }
 function save() { if (!saveTimer) saveTimer = setTimeout(saveNow, 200); }
 
@@ -203,12 +203,12 @@ function emit(ev) {
 const STEP_INDEX = { proposal: 0, review: 1, discussion: 2, decision: 3, implement: 3, codereview: 4, triage: 5, fix: 5, recheck: 5, done: 6 };
 function wfView() {
   const w = state.wf;
-  // Fázy sa zobrazia až pri posúdení. Samotná prvá správa je obyčajný rozhovor.
+  // Steps appear only once a review starts. The first message alone is an ordinary conversation.
   if (!w || w.step === 'proposal') return { active: false, step: -1 };
-  // Pri priamej implementácii sa neposudzuje; kontrola kódu je iba na vyžiadanie.
+  // Direct implementation has no review; the code check runs only on request.
   const skip = w.direct ? [1, 2, ...(w.checked ? [] : [4, 5])] : [];
   const done = w.step === 'done';
-  // resumable: zastavený postup sa dá dokončiť.
+  // resumable: a stopped workflow can be finished.
   const resumable = !done && !!w.halted && !w.waiting;
   return { active: true, step: STEP_INDEX[w.step] ?? -1, done, halted: !!w.halted, skip, resumable };
 }
@@ -244,7 +244,7 @@ function snapshot() {
 }
 
 // ---------------------------------------------------------------------------
-// Správy v chate
+// Chat messages
 
 const newId = () => 'm' + (++state.seq).toString(36);
 
@@ -257,16 +257,16 @@ function push(m) {
   save();
   return m;
 }
-// Správa z iného (už zatvoreného) chatu sa do otvoreného neposiela.
+// A message of another (already closed) chat is not sent to the open one.
 function upd(m) { if (!state.messages.includes(m)) return; emit({ t: 'msg', m }); save(); }
-// Systémové hlásenie: kľúč a parametre, text skladá rozhranie v zvolenom jazyku.
+// System message: key and parameters; the interface builds the text in the chosen language.
 function sys(key, params = {}) { return push({ kind: 'sys', key, params }); }
 const findMsg = (id) => state.messages.find((m) => m.id === id);
 
 // ---------------------------------------------------------------------------
 
 // ---------------------------------------------------------------------------
-// Bloky duo
+// duo blocks
 
 const FMT = {
   points: '```duo\n{"verdict":"agree|disagree","points":[{"id":"P1","title":"...","status":"agree|disagree","position":"..."}]}\n```',
@@ -284,7 +284,7 @@ function stripDuo(text) {
 }
 
 const str = (v) => (v == null ? '' : String(v)).trim();
-// Označovač bodu alebo nálezu ide od agenta do rozhrania, preto má obmedzený tvar.
+// A point or finding id goes from the agent to the interface, so its form is restricted.
 const itemId = (v) => (/^[A-Za-z0-9_-]{1,16}$/.test(str(v)) ? str(v) : '');
 
 function parseDuo(text, kind) {
@@ -365,7 +365,7 @@ function triageItems(triage) {
 }
 
 // ---------------------------------------------------------------------------
-// Šablóny výziev (slovenské a anglické; agent odpovedá v jazyku aplikácie)
+// Prompt templates (Slovak and English; the agent answers in the language of the app)
 
 const quote = (t) => `"""\n${String(t || '').trim()}\n"""`;
 const blockRule = (kind) =>
@@ -373,12 +373,12 @@ const blockRule = (kind) =>
 const blockRuleEn = (kind) =>
   `End your answer with exactly one block of type duo with valid JSON in this format:\n\n${FMT[kind]}\n\nPut the block at the very end of the answer. Write nothing after it.`;
 
-// Stav práce agenta: bez neho by sa jeho otázka stratila.
+// State of the agent's work: without it, its question would be lost.
 const statusRule = (en) => (en
   ? `"status" is "done" when the work is finished. Use "question" when you cannot finish without the user's answer, even if you already changed something; then put the question into "question" and optionally 2 to 3 answers into "options".\n${blockRuleEn('status')}`
   : `"status" je "done", ak je práca hotová. "question" použi, ak ju bez odpovede používateľa nevieš dokončiť, aj keď si už niečo zmenil; vtedy daj otázku do "question" a prípadne 2 až 3 odpovede do "options".\n${blockRule('status')}`);
 
-// Výsledok bodu pre implementujúceho: dohoda z diskusie alebo rozhodnutie používateľa.
+// Result of a point for the implementer: agreement from the discussion or the user's decision.
 function pointResult(p, w, en) {
   const d = p.userDecision;
   if (d && d.by === 'own') return en ? `user's decision: ${d.text}` : `rozhodnutie používateľa: ${d.text}`;
@@ -386,7 +386,7 @@ function pointResult(p, w, en) {
   return p.final || p.pos[w.reviewer] || '';
 }
 
-// Bloky spoločné pre posúdenie, implementáciu a kontrolu kódu. Autor má staršie správy vo svojej konverzácii.
+// Blocks shared by review, implementation and code review. The author has older messages in its own conversation.
 function taskBlock(w, en) {
   if (!w.task || !w.task.length) return '';
   const head = en ? `The user's request – messages from the user to ${NAME[w.author]}, oldest first:` : `Zadanie používateľa – správy agentovi ${NAME[w.author]}, od najstaršej:`;
@@ -419,7 +419,7 @@ function notesBlock(w, en) {
   }
   return out;
 }
-// Čo agent po práci napísal; kontrolór to má overiť, nie prevziať.
+// What the agent wrote after its work; the reviewer should verify it, not take it over.
 function reportBlock(text, en) {
   if (!text) return '';
   const head = en ? 'The final message of the implementer (their claim – verify it in the code):' : 'Záverečná správa agenta, ktorý úlohu robil (je to jeho tvrdenie – over ho v kóde):';
@@ -427,13 +427,13 @@ function reportBlock(text, en) {
   return `\n${head}\n${quote(text.length > 4000 ? '… ' + text.slice(-4000) : text)}\n${ask}\n`;
 }
 const findingLine = (f) => `- ${f.id} [${f.severity}] ${f.file ? f.file + (f.line ? ':' + f.line : '') + ' – ' : ''}${f.title ? f.title + ': ' : ''}${f.text}`;
-// Zoznam súborov zmenených opravami.
+// List of files changed by the fixes.
 function fixedBlock(w, en) {
   if (!w.fixed || !w.fixed.length) return en ? 'Run git status and git diff in the project folder, if it is in git; otherwise read the files named in the findings.' : 'Ak je projekt v gite, spusti git status a git diff; inak prečítaj súbory uvedené v nálezoch.';
   const list = w.fixed.slice(0, 60).map((f) => `- ${f.path}${f.removed ? (en ? ' (removed or reverted)' : ' (zmazaný alebo vrátený)') : f.isNew ? (en ? ' (new file)' : ' (nový súbor)') : ''}`).join('\n');
   return en ? `The fixes changed these files:\n${list}\nUse git diff -- <file> and read new files in full.` : `Opravy zmenili tieto súbory:\n${list}\nPouži git diff -- <súbor> a nové súbory prečítaj celé.`;
 }
-// Nálezy, ktoré mali opravy vyriešiť (vrátane odpovedí používateľa).
+// Findings the fixes were meant to resolve (including the user's answers).
 function fixTargets(w, en) {
   return w.triage.filter((t) => t.decision === 'fix' || t.decision === 'ask').map((t) => {
     const f = w.findings.find((x) => x.id === t.id);
@@ -441,9 +441,9 @@ function fixTargets(w, en) {
     return (f ? findingLine(f) : `- ${t.id}: ${t.reason}`) + answer;
   }).join('\n');
 }
-// w.changed: súbory zmenené implementujúcim, [] ak sa nezistila zmena, null mimo gitu.
+// w.changed: files changed by the implementer, [] if no change was detected, null outside git.
 function changesBlock(w, en) {
-  // Po komite je git diff prázdny, kontroluje sa samotný komit.
+  // After a commit git diff is empty, so the commit itself is checked.
   if (w.commit) {
     const list = w.commit.files.map((f) => `- ${f}`).join('\n');
     return en
@@ -708,11 +708,11 @@ ${blockRuleEn('findings')}`,
 };
 
 const PROMPTS = { sk: PROMPTS_SK, en: PROMPTS_EN };
-// Výzvy v aktuálnom jazyku aplikácie.
+// Prompts in the current language of the app.
 const P = () => PROMPTS[lang()];
 
 // ---------------------------------------------------------------------------
-// Preklad aktivít
+// Activity labels
 
 let realProject = { from: null, to: null };
 function rel(p) {
@@ -720,7 +720,7 @@ function rel(p) {
   const s = String(p);
   if (realProject.from !== state.project) {
     let r = state.project;
-    try { r = fs.realpathSync(state.project); } catch { /* ponechaj */ }
+    try { r = fs.realpathSync(state.project); } catch { /* keep it */ }
     realProject = { from: state.project, to: r };
   }
   for (const base of [state.project, realProject.to]) {
@@ -730,7 +730,7 @@ function rel(p) {
   return tilde(s);
 }
 const cut = (s, n = 160) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
-// Spúšťanie testov: iba skutočné príkazy testovacích nástrojov, nie názvy súborov ako math.test.js.
+// Running tests: only real test tool commands, not file names such as math.test.js.
 const TEST_RE = /(^|[;&|]\s*)((npm|pnpm|yarn|bun)\s+(run\s+)?test\b|node\s+--test\b|npx\s+(jest|vitest|mocha)\b|(jest|vitest|pytest|mocha|phpunit|rspec)\b|go\s+test\b|cargo\s+test\b|python3?\s+-m\s+(pytest|unittest)\b)/;
 
 function commandActivity(cmd) {
@@ -762,17 +762,17 @@ function claudeActivity(name, input = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Spustenie CLI
+// Running the CLI
 
-// Chyby: kľúč (text v jazyku rozhrania) + prípadne surový výstup procesu.
+// Errors: a key (text in the interface language) and optionally the raw process output.
 const NOT_FOUND = { cl: { key: 'notFoundCl' }, cx: { key: 'notFoundCx' } };
 
-// Codex model vo výstupe neposiela, je iba v zázname jeho relácie (iba čítanie).
+// Codex does not report the model in its output; it is only in its session log (read only).
 const CODEX_HOME = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
 const rollouts = new Map();
 async function findRollout(id) {
   if (rollouts.has(id)) return rollouts.get(id);
-  // sessions/rok/mesiac/deň/rollout-…-<id>.jsonl, od najnovšieho dňa.
+  // sessions/year/month/day/rollout-…-<id>.jsonl, newest day first.
   const walk = async (dir, depth) => {
     const names = (await fs.promises.readdir(dir)).sort().reverse();
     if (depth === 3) { const n = names.find((x) => x.endsWith(`-${id}.jsonl`)); return n ? path.join(dir, n) : null; }
@@ -792,23 +792,23 @@ async function codexModel(id) {
     const file = await findRollout(id);
     if (!file) return null;
     const lines = (await fs.promises.readFile(file, 'utf8')).split('\n');
-    // Posledný ťah rozhoduje, model sa mohol medzitým zmeniť.
+    // The last turn decides; the model may have changed in the meantime.
     for (let i = lines.length - 1; i >= 0; i--) {
       if (!lines[i].includes('"turn_context"')) continue;
-      try { const e = JSON.parse(lines[i]); if (e.type === 'turn_context' && e.payload.model) return String(e.payload.model).slice(0, 80); } catch { /* neúplný riadok */ }
+      try { const e = JSON.parse(lines[i]); if (e.type === 'turn_context' && e.payload.model) return String(e.payload.model).slice(0, 80); } catch { /* incomplete line */ }
     }
-  } catch { /* záznam sa nenašiel */ }
+  } catch { /* log not found */ }
   return null;
 }
 
-// images: absolútne cesty k obrázkom. Codex ich dostane cez --image, Claude cez prístup k priečinku
-// (cesty sú v texte výzvy a Claude si ich prečíta nástrojom Read).
+// images: absolute paths of images. Codex gets them via --image, Claude through folder access
+// (the paths are in the prompt text and Claude reads them with the Read tool).
 function buildArgs(agent, prompt, write, sid, images = []) {
   if (agent === 'cl') {
     const a = ['-p', '--output-format', 'stream-json', '--verbose'];
     if (images.length) a.push('--add-dir=' + UPLOAD_DIR);
     if (sid) a.push('--resume', sid);
-    // Režim sa nastavuje vždy, aby neplatil predvolený režim z nastavení používateľa.
+    // The mode is always set, so a default mode from the user's settings does not apply.
     a.push('--permission-mode', write ? 'acceptEdits' : 'dontAsk');
     a.push('--allowedTools=' + (write ? CL_WRITE_TOOLS : CL_READ_TOOLS).join(','));
     if (!write) a.push('--disallowedTools=' + CL_DENY_WHEN_READONLY.join(','));
@@ -822,7 +822,7 @@ function buildArgs(agent, prompt, write, sid, images = []) {
   return a;
 }
 
-// Pre Clauda: cesty k priloženým obrázkom na začiatku výzvy.
+// For Claude: paths of the attached images at the start of the prompt.
 function imageNote(paths) {
   const list = paths.map((x) => '- ' + x).join('\n');
   return lang() === 'en'
@@ -830,14 +830,14 @@ function imageNote(paths) {
     : `Používateľ priložil ${paths.length === 1 ? 'obrázok' : 'obrázky'}. Pozri si ${paths.length === 1 ? 'ho' : 'ich'} nástrojom Read:\n${list}\n\n`;
 }
 
-// Spotreba jedného ťahu: { in: celý vstup, cached: z toho z cache, out: výstup }.
+// Usage of one turn: { in: whole input, cached: part of it from cache, out: output }.
 const num = (v) => Number(v) || 0;
 function claudeUsage(u) {
   if (!u || u.output_tokens == null) return null;
   const cached = num(u.cache_read_input_tokens);
   return { in: num(u.input_tokens) + num(u.cache_creation_input_tokens) + cached, cached, out: num(u.output_tokens) };
 }
-// Codex hlási súčet za celú reláciu, ťah je rozdiel oproti predchádzajúcemu.
+// Codex reports the total for the whole session; a turn is the difference from the previous one.
 function codexUsage(u, resumed) {
   if (!u || u.output_tokens == null) return null;
   const total = { sid: state.sessions.cx, in: num(u.input_tokens), cached: num(u.cached_input_tokens), out: num(u.output_tokens) };
@@ -845,7 +845,7 @@ function codexUsage(u, resumed) {
   state.codexTotal = total;
   const turn = { in: total.in, cached: total.cached, out: total.out };
   if (!resumed) return turn;
-  if (!base || base.sid !== total.sid) return null; // predchádzajúci súčet nepoznáme
+  if (!base || base.sid !== total.sid) return null; // the previous total is unknown
   if (total.in < base.in || total.out < base.out) return turn;
   return { in: total.in - base.in, cached: Math.max(0, total.cached - base.cached), out: total.out - base.out };
 }
@@ -855,11 +855,11 @@ function addUsage(msg, u) {
   msg.usage = { in: a.in + u.in, cached: a.cached + u.cached, out: a.out + u.out };
 }
 
-// Spustí jeden proces. hooks: onText(t), onAct({label, detail}), onModel(názov).
+// Runs one process. hooks: onText(t), onAct({label, detail}), onModel(name).
 function execCli(agent, prompt, write, hooks, images = []) {
   return new Promise((resolve) => {
     const sid = state.sessions[agent];
-    // Chat z histórie môže ukazovať na priečinok, ktorý už neexistuje.
+    // A chat from the history may point to a folder that no longer exists.
     if (!fs.existsSync(state.project)) return resolve({ status: 'error', error: { key: 'projectMissing', params: { path: tilde(state.project) } }, texts: [] });
     if (agent === 'cl' && images.length) prompt = imageNote(images) + prompt;
     const args = buildArgs(agent, prompt, write, sid, images);
@@ -871,7 +871,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
     }
     const run = { proc, stopped: false, agent };
     run.done = new Promise((r) => { run.finish = r; });
-    // Dlhé ticho môže byť aj dlhý test, preto sa iba upozorní a rozhodne používateľ.
+    // A long silence may be a long test, so the user is only warned and decides.
     let quiet = null;
     run.arm = () => {
       clearTimeout(quiet);
@@ -890,7 +890,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
     let buf = '';
     let usage = null;
     let settled = false;
-    // Záznam Codexu vzniká až po štarte, preto sa model skúša načítať niekoľkokrát.
+    // The Codex log appears only after the start, so reading the model is retried a few times.
     let modelTimer = null;
     const watchModel = (id, tries = 0) => {
       modelTimer = setTimeout(async () => {
@@ -953,7 +953,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
         if (!line) continue;
         let ev;
         try { ev = JSON.parse(line); } catch { continue; }
-        try { handle(ev); } catch (e) { process.stderr.write('DUO: udalosť: ' + e.message + '\n'); }
+        try { handle(ev); } catch (e) { process.stderr.write('DUO: event: ' + e.message + '\n'); }
       }
     });
     proc.stderr.setEncoding('utf8');
@@ -977,7 +977,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
       end({ status: 'error', error: e.code === 'ENOENT' ? NOT_FOUND[agent] : { key: 'spawnFail', raw: e.message } });
     });
     proc.on('close', (code) => {
-      if (buf.trim()) { try { handle(JSON.parse(buf.trim())); } catch { /* neúplný riadok */ } }
+      if (buf.trim()) { try { handle(JSON.parse(buf.trim())); } catch { /* incomplete line */ } }
       if (run.stopped) return end({ status: 'stopped' });
       if (error) return end({ status: 'error', error });
       if (code !== 0) {
@@ -991,26 +991,26 @@ function execCli(agent, prompt, write, hooks, images = []) {
   });
 }
 
-// Každé zastavenie alebo nový beh zneplatní predchádzajúci, aj keď práve nebeží žiadny proces.
+// Every stop or new run invalidates the previous one, even when no process is running.
 const runs = { cl: 0, cx: 0 };
 async function killAgent(agent) {
   runs[agent]++;
   const run = running[agent];
   if (!run) return;
   run.stopped = true;
-  try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { try { run.proc.kill('SIGTERM'); } catch { /* už skončil */ } }
-  const t = setTimeout(() => { try { process.kill(-run.proc.pid, 'SIGKILL'); } catch { /* už skončil */ } }, 4000);
+  try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { try { run.proc.kill('SIGTERM'); } catch { /* already finished */ } }
+  const t = setTimeout(() => { try { process.kill(-run.proc.pid, 'SIGKILL'); } catch { /* already finished */ } }, 4000);
   await run.done;
   clearTimeout(t);
 }
 
-// Spustí agenta a zobrazí jeho správu v chate.
+// Runs an agent and shows its message in the chat.
 // opts: { write, expect: 'points'|'findings'|'triage', auto, filterIds }
 async function runAgent(agent, role, prompt, opts = {}) {
   if (running[agent]) await killAgent(agent);
   const turn = ++runs[agent];
   const auto = autoToken;
-  // Medzi procesmi (opakovanie, oprava formátu) sa overí, či beh ešte platí.
+  // Between processes (retry, format repair) check that the run is still valid.
   const cancelled = () => runs[agent] !== turn || (!!opts.auto && autoToken !== auto);
   const msg = push({ kind: 'agent', agent, role, status: 'running', label: 'working', acts: [], text: '', data: null, err: null, errKey: null, invalid: false, diff: null, auto: !!opts.auto });
   let raw = '';
@@ -1019,7 +1019,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
     onAct: (a) => { msg.label = a.label; if (msg.acts.length < 500) msg.acts.push(a.detail); upd(msg); },
     onLabel: (l) => { msg.label = l; upd(msg); },
     onModel: (model) => { if (msg.model !== model) { msg.model = model; upd(msg); } },
-    // idle: koľko minút sa agent neozval (0 = ozýva sa).
+    // idle: for how many minutes the agent has been silent (0 = active).
     onIdle: (quiet) => {
       const idle = quiet ? Math.max(1, Math.round(IDLE_MS / 60000)) : 0;
       if ((msg.idle || 0) !== idle) { msg.idle = idle; upd(msg); }
@@ -1028,7 +1028,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
 
   const imgs = (opts.images || []).map(imagePath);
   let r = await execCli(agent, prompt, opts.write, hooks, imgs);
-  // Neplatná relácia: skús raz znova bez --resume.
+  // Invalid session: try once more without --resume.
   if (r.status === 'error' && r.usedSession && r.events === 0 && !String(r.error.key).startsWith('notFound') && !cancelled()) {
     state.sessions[agent] = null;
     r = await execCli(agent, prompt, opts.write, hooks, imgs);
@@ -1052,7 +1052,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
   if (!raw && r.text) raw = r.text;
 
   if (!opts.expect) {
-    // Odpoveď v chate povie, či je to návrh; bez bloku sa tlačidlá ukážu ako doteraz.
+    // A chat answer says whether it is a proposal; without the block the buttons show as before.
     const parsedReply = parseDuo(raw, 'reply');
     const reply = opts.reply || (parsedReply && parsedReply.kind);
     return finish('done', reply ? { reply } : {});
@@ -1068,7 +1068,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
     if (r2.status === 'stopped') return finish('stopped');
     if (r2.status === 'ok') parsed = parseDuo(r2.text, opts.expect);
   }
-  // Bez platného stavu sa práca berie ako hotová; zmeny aj tak sleduje git.
+  // Without a valid status the work counts as done; git tracks the changes anyway.
   if (!parsed && opts.expect === 'status') parsed = { status: 'done', question: '', options: [], unconfirmed: true };
   if (!parsed) return Object.assign(finish('done', { invalid: true }), { status: 'invalid' });
 
@@ -1084,21 +1084,21 @@ async function runAgent(agent, role, prompt, opts = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Riadenie postupu
+// Workflow control
 
 let autoToken = 0;
 const stopAuto = () => ++autoToken;
 
-// Rozbehnuté kroky. Pri prepnutí chatu sa počká, kým uložia svoj stav.
+// Running steps. Switching chats waits until they save their state.
 const jobs = new Set();
 function track(promise) {
   const j = promise.catch(fail).finally(() => jobs.delete(j));
   jobs.add(j);
 }
 let switching = false;
-let epoch = 0; // zvýši sa pri každom prepnutí chatu
+let epoch = 0; // increases on every chat switch
 
-// Skontroluje, či automatický postup môže pokračovať.
+// Checks whether the automatic workflow may continue.
 function alive(tok, w, res) {
   const ok = tok === autoToken && state.wf === w && (!res || res.status === 'ok');
   if (!ok && state.wf === w) { w.halted = true; emitWf(); }
@@ -1107,7 +1107,7 @@ function alive(tok, w, res) {
 
 function setStep(w, step) { w.step = step; w.halted = false; emitWf(); }
 
-// Dlhý zoznam textov sa skráti na daný počet znakov, prednosť majú najnovšie.
+// A long list of texts is shortened to the given number of characters, newest first.
 function newestTexts(texts, max) {
   const out = [];
   let left = max;
@@ -1118,13 +1118,13 @@ function newestTexts(texts, max) {
   }
   return out;
 }
-// V zadaní má prednosť prvá správa (opis úlohy), potom najnovšie doplnenia.
+// In the task the first message (the description) has priority, then the newest additions.
 function clipTask(texts, max) {
   if (texts.length < 2 || texts.reduce((n, t) => n + t.length, 0) <= max) return newestTexts(texts, max);
   const first = newestTexts([texts[0]], Math.floor(max * 0.65))[0];
   return [first, ...newestTexts(texts.slice(1), max - first.length)];
 }
-// Od posledného dokončeného postupu: správy používateľa autorovi, staršie odpovede autora a obrázky.
+// Since the last finished workflow: user messages to the author, older answers of the author and images.
 function reviewContext(m, A, R) {
   const end = state.messages.indexOf(m);
   let from = end;
@@ -1134,17 +1134,17 @@ function reviewContext(m, A, R) {
   const asks = part.filter((x) => x.kind === 'user' && x.to.includes(A));
   const earlier = part.filter((x) => x.kind === 'agent' && x.agent === A && (x.role === '' || x.role === 'author') && x.status === 'done' && str(x.text)).map((x) => x.text);
   const images = [...new Set(asks.flatMap((x) => x.images || []))].slice(-MAX_IMAGES);
-  // seen: obrázky, ktoré už agent dostal spolu so správou.
+  // seen: images the agent already received with a message.
   const seen = Object.fromEntries([A, R].map((a) => [a, asks.filter((x) => x.to.includes(a)).flatMap((x) => x.images || [])]));
   return { task: clipTask(asks.map((x) => x.text), 12000), earlier: newestTexts(earlier, 8000), images, seen };
 }
-// Obrázky zo zadania, ktoré agent ešte nedostal.
+// Images of the task the agent has not received yet.
 function unseenImages(w, a) {
   if (!w.images || !w.seen) return [];
   const list = w.images.filter((i) => !w.seen[a].includes(i) && fs.existsSync(imagePath(i)));
   return list;
 }
-// Obrázok sa ráta za doručený, až keď agent beh dokončil.
+// An image counts as delivered only after the agent finishes the run.
 function markSeen(w, a, list) {
   if (w.seen && list.length) w.seen[a].push(...list.filter((i) => !w.seen[a].includes(i)));
 }
@@ -1155,13 +1155,13 @@ async function runStep(w, agent, role, prompt, opts) {
   return res;
 }
 
-// Ponuka kontroly kódu patrí k postupu; nový postup ju zruší.
+// The offer of a code check belongs to a workflow; a new workflow cancels it.
 function retireOffer() {
   const card = state.wf && state.wf.offer && findMsg(state.wf.offer);
   if (card && !card.picked) { card.picked = 'stale'; upd(card); }
 }
 
-// Tlačidlá pod odpoveďou agenta: posúdenie druhým agentom, alebo priama implementácia autorom.
+// Buttons under an agent answer: review by the other agent, or direct implementation by the author.
 async function startFrom(id, direct) {
   const m = findMsg(String(id || ''));
   if (!m || m.kind !== 'agent' || m.role !== '' || m.status !== 'done' || !str(m.text)) return 'cannotReview';
@@ -1173,7 +1173,7 @@ async function startFrom(id, direct) {
   const tok = autoToken;
   const A = m.agent;
   const R = other(A);
-  // Odpovedal na tú istú správu aj posudzovateľ? (zadanie obom) Potom má v pamäti vlastné riešenie.
+  // Did the reviewer answer the same message too? (task for both) Then it remembers its own solution.
   const i = state.messages.indexOf(m);
   let u = i;
   while (u >= 0 && state.messages[u].kind !== 'user') u--;
@@ -1213,7 +1213,7 @@ async function startReview(tok, dual) {
 async function discussion(w, tok) {
   setStep(w, 'discussion');
   const openPts = () => w.points.filter((p) => p.open);
-  // Pri pokračovaní sa začne kolom, ktoré sa nedokončilo.
+  // When resuming, start with the round that did not finish.
   for (let r = Math.max(1, Math.min(w.round || 1, MAX_ROUNDS)); r <= MAX_ROUNDS; r++) {
     w.round = r;
     const n = openPts().length;
@@ -1276,11 +1276,11 @@ async function gitOut(args) {
 const MAX_SNAPSHOT_FILES = 20000;
 async function gitSnapshot() {
   if ((await gitOut(['rev-parse', '--is-inside-work-tree'])) === null) return null;
-  // -z: cesty s diakritikou sa nevracajú zakódované.
+  // -z: paths with diacritics are not returned escaped.
   const numstat = ['diff', '--relative', '--no-renames', '--numstat', '-z'];
   const tracked = (await gitOut([...numstat, 'HEAD'])) ?? (await gitOut(numstat));
   const untracked = await gitOut(['ls-files', '--others', '--exclude-standard', '-z']);
-  // Neúplná snímka by tvrdila, že sa nič nezmenilo.
+  // An incomplete snapshot would claim that nothing changed.
   if (tracked === null || untracked === null) return null;
   const fresh = untracked.split('\0').filter(Boolean);
   if (fresh.length > MAX_SNAPSHOT_FILES) return null;
@@ -1293,22 +1293,22 @@ async function gitSnapshot() {
     let n = 0;
     try {
       const p = path.join(state.project, f);
-      // Riadky sa počítajú iba pri prvých súboroch, odtlačok dostanú všetky.
+      // Lines are counted only for the first files; all of them get a fingerprint.
       if (i < 300 && fs.statSync(p).size < 2e6) { const c = fs.readFileSync(p, 'utf8'); n = c ? c.split('\n').length - (c.endsWith('\n') ? 1 : 0) : 0; }
-    } catch { /* nečitateľný súbor */ }
+    } catch { /* unreadable file */ }
     map[f] = { add: n, del: 0, isNew: true };
   }
-  // Odtlačok obsahu: zmena sa zistí aj pri súbore, ktorý bol upravený už predtým.
+  // Content fingerprint: a change is detected even in a file that was already modified.
   for (const [f, s] of Object.entries(map)) {
     try {
       const p = path.join(state.project, f), st = fs.statSync(p);
-      // Práva súboru patria k odtlačku, aby sa zistila aj samotná zmena chmod.
+      // File permissions are part of the fingerprint, so a chmod alone is detected too.
       s.hash = `${st.mode & 0o777}:` + (st.size > 5e6 ? `${st.size}:${st.mtimeMs}` : crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex'));
     } catch { s.hash = ''; }
   }
   return map;
 }
-// Súbory, ktoré sa medzi dvoma snímkami zmenili (pre code reviewera).
+// Files that changed between two snapshots (for the code reviewer).
 function changedFiles(before, after) {
   const was = before || {};
   const rows = [];
@@ -1319,7 +1319,7 @@ function changedFiles(before, after) {
   for (const p of Object.keys(was)) if (!after[p]) rows.push({ path: p, removed: true, pre: true });
   return rows;
 }
-// Súbory zmenené počas celého postupu. pre: mali nekomitnuté zmeny ešte pred prvým zásahom.
+// Files changed during the whole workflow. pre: had uncommitted changes before the first write.
 function trackFiles(w, rows) {
   const files = (w.files ||= []);
   for (const r of rows) if (!files.some((f) => f.path === r.path)) files.push({ path: r.path, pre: !!r.pre });
@@ -1334,8 +1334,8 @@ function changeSummary(before, after) {
   return rows.length ? rows.slice(0, 60) : null;
 }
 
-// Prvý zásah do súborov v tomto kroku: zapamätá sa stav pred ním (prežije zastavenie aj reštart),
-// aby opakovaný pokus videl všetky zmeny kroku.
+// First write to files in this step: remember the state before it (survives a stop and a restart),
+// so a repeated attempt sees all changes of the step.
 async function writeStep(w, tok, role, prompt) {
   const retry = w.base !== undefined;
   const before = await gitSnapshot();
@@ -1347,7 +1347,7 @@ async function writeStep(w, tok, role, prompt) {
   saveNow();
   const res = await runStep(w, w.implementer, role, prompt(retry), { write: true, auto: true, expect: 'status' });
   const after = await gitSnapshot();
-  // Stav po zásahu agenta: čo sa zmení pred ďalším krokom, upravil niekto iný.
+  // State after the agent's write: whatever changes before the next step was edited by someone else.
   w.mark = after;
   const base = w.base;
   const diff = base && after && changeSummary(base, after);
@@ -1371,13 +1371,13 @@ async function implement(w, I, tok) {
   delete w.base;
   w.report = step.res.text;
   w.unconfirmed = !!status.unconfirmed;
-  // V gite je jasné, že sa nič nezmenilo: kontrola by nemala čo kontrolovať.
+  // Git shows clearly that nothing changed: a check would have nothing to check.
   if (w.changed && !w.changed.length) return askUnchanged(w);
   if (w.direct && !w.checked) return offerCheck(w);
   await codeReview(w, tok);
 }
 
-// Po priamej implementácii je hotovo; kontrolu kódu si používateľ vyžiada tlačidlom.
+// After direct implementation the task is done; the user asks for a code check with a button.
 async function offerCheck(w) {
   await finishWf(w);
   if (state.wf !== w) return;
@@ -1393,7 +1393,7 @@ function askUnchanged(w) {
   emitWf();
 }
 
-// Agent sa pýta počas práce; po odpovedi ten istý krok pokračuje.
+// The agent asks during its work; after the answer the same step continues.
 function askBlocked(w, phase, status) {
   const card = push({
     kind: 'card', ctype: 'blocked', agent: w.implementer, phase,
@@ -1408,7 +1408,7 @@ function askBlocked(w, phase, status) {
 async function codeReview(w, tok) {
   const R = other(w.implementer);
   w.checked = true;
-  // review: pending = kontrola sa ešte nedokončila.
+  // review: pending = the check has not finished yet.
   w.review = 'pending';
   delete w.fixReport;
   w.open = [];
@@ -1422,7 +1422,7 @@ async function codeReview(w, tok) {
   await triage(w, tok);
 }
 
-// Nález, ktorý ostal otvorený, sa ukáže na karte „Hotovo“.
+// A finding that stayed open is shown on the done card.
 const openItem = (f, why, reason = '') => ({ id: f.id, severity: f.severity, title: f.title || f.text, why, reason });
 
 async function triage(w, tok) {
@@ -1430,7 +1430,7 @@ async function triage(w, tok) {
   const res = await runStep(w, w.implementer, 'triaging', P().triage({ w }), { expect: 'triage', auto: true });
   if (!alive(tok, w, res)) return;
   w.triage = res.parsed.triage.filter((t) => w.findings.some((f) => f.id === t.id));
-  // Závažný nález nesmie zmiznúť potichu.
+  // A serious finding must not disappear silently.
   w.open = w.findings.filter((f) => f.severity === 'high').flatMap((f) => {
     const t = w.triage.find((x) => x.id === f.id);
     return !t || t.decision === 'skip' ? [openItem(f, 'skipped', t ? t.reason : '')] : [];
@@ -1438,7 +1438,7 @@ async function triage(w, tok) {
   save();
   const asks = w.triage.filter((t) => t.decision === 'ask');
   if (asks.length) {
-    // Rovnaká otázka s rovnakými možnosťami sa položí iba raz.
+    // The same question with the same options is asked only once.
     const groups = new Map();
     for (const t of asks) {
       const question = t.question || t.reason;
@@ -1481,7 +1481,7 @@ async function fixStep(w, tok) {
 
 async function afterFix(w, tok) {
   if (w.fixed && !w.fixed.length) {
-    // Bez zmeny niet čo kontrolovať; sľúbené opravy aj zodpovedané otázky ostávajú otvorené.
+    // Without a change there is nothing to check; promised fixes and answered questions stay open.
     const left = w.triage.filter((t) => t.decision !== 'skip').flatMap((t) => w.findings.filter((f) => f.id === t.id)
       .map((f) => openItem(f, t.decision === 'fix' ? 'unfixed' : 'nochange', t.answer || '')));
     w.open = [...(w.open || []), ...left];
@@ -1491,7 +1491,7 @@ async function afterFix(w, tok) {
   await recheck(w, tok);
 }
 
-// Jedna kontrola opráv; ďalšie kolo sa nespúšťa, otvorené nálezy sa iba ukážu.
+// One check of the fixes; no further round starts, open findings are only shown.
 async function recheck(w, tok) {
   const R = other(w.implementer);
   setStep(w, 'recheck');
@@ -1502,7 +1502,7 @@ async function recheck(w, tok) {
   await finishWf(w);
 }
 
-// Dokončenie zastaveného postupu od kroku, ktorý sa nedokončil.
+// Finishes a stopped workflow from the step that did not complete.
 async function resumeWf() {
   const can = (w) => w && w.halted && !w.waiting && w.step !== 'done' && w.step !== 'proposal';
   const w = state.wf;
@@ -1510,7 +1510,7 @@ async function resumeWf() {
   const ep = epoch;
   stopAuto();
   await Promise.all(AGENTS.map(killAgent));
-  // Prerušený krok musí najprv dobehnúť, inak by zastavil ten nový.
+  // The interrupted step must finish first, otherwise it would stop the new one.
   await Promise.all([...jobs]);
   if (ep !== epoch || state.wf !== w || !can(w)) return 'nothingToResume';
   const tok = autoToken;
@@ -1534,12 +1534,12 @@ async function resumeWf() {
 }
 
 // ---------------------------------------------------------------------------
-// Vrátiť zmeny: záloha rozpracovaných súborov pred prvým zásahom, ostatné sa obnovia z gitu.
-// Do repozitára projektu sa nič nezapisuje.
+// Revert changes: files in progress are backed up before the first write, the rest is restored from git.
+// Nothing is written into the project repository.
 
 const undoPath = (key, ...rest) => path.join(UNDO_DIR, key, ...rest);
 const dropUndo = (key) => { if (/^[a-f0-9]{16}-m[a-z0-9]+$/.test(key || '')) fs.rmSync(undoPath(key), { recursive: true, force: true }); };
-// Odtlačok súboru v projekte.
+// Fingerprint of a project file.
 function fingerprint(rel) {
   const p = path.join(state.project, rel);
   let st;
@@ -1548,15 +1548,15 @@ function fingerprint(rel) {
   if (!st.isFile()) return 'other';
   return `${st.mode & 0o777}:` + crypto.createHash('sha1').update(fs.readFileSync(p)).digest('hex');
 }
-// w.undo: undefined = ešte nepripravené, null = vrátiť sa nedá, inak názov zálohy.
+// w.undo: undefined = not prepared yet, null = cannot revert, otherwise the backup name.
 async function prepareUndo(w, snapshot) {
   if (w.undo !== undefined) return;
   w.undo = null;
-  // Ak už postup súbory menil, stav „pred úlohou“ sa nedá zistiť.
+  // If the workflow already changed files, the state before the task cannot be determined.
   if (!snapshot || (w.files && w.files.length)) return;
   const head = await gitRead(['rev-parse', '--verify', '-q', 'HEAD']);
   const ignored = await gitRead(['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']);
-  // Bez prvého komitu sa nedá bezpečne určiť, čo v projekte už bolo.
+  // Without a first commit it cannot be safely determined what was already in the project.
   if (!head || ignored === null) return;
   const paths = Object.keys(snapshot);
   if (paths.length > MAX_UNDO_FILES) return;
@@ -1569,7 +1569,7 @@ async function prepareUndo(w, snapshot) {
     for (const [i, rel] of paths.entries()) {
       const p = path.join(state.project, rel);
       let st = null;
-      try { st = fs.lstatSync(p); } catch { /* zmazaný súbor */ }
+      try { st = fs.lstatSync(p); } catch { /* deleted file */ }
       if (!st) files[rel] = { missing: true };
       else if (st.isSymbolicLink()) files[rel] = { link: fs.readlinkSync(p) };
       else if (!st.isFile()) files[rel] = { skip: true };
@@ -1582,31 +1582,31 @@ async function prepareUndo(w, snapshot) {
     }
     writeJson(undoPath(key, 'manifest.json'), { project: state.project, head: head.trim(), ignored: zList(ignored), files });
     w.undo = key;
-    // Staré zálohy sa priebežne mažú.
+    // Old backups are removed continuously.
     const all = fs.readdirSync(UNDO_DIR).map((n) => ({ n, t: fs.statSync(path.join(UNDO_DIR, n)).mtimeMs })).sort((a, b) => b.t - a.t);
     for (const old of all.slice(MAX_UNDO_KEPT)) dropUndo(old.n);
   } catch (e) {
-    process.stderr.write('DUO: záloha: ' + e.message + '\n');
+    process.stderr.write('DUO: backup: ' + e.message + '\n');
     dropUndo(key);
   }
 }
 const readManifest = (key) => { try { return JSON.parse(fs.readFileSync(undoPath(key, 'manifest.json'), 'utf8')); } catch { return null; } };
-// Stav súborov po dokončení: ak ich neskôr niekto zmení, vrátenie sa odmietne.
+// State of the files after the task: if someone changes them later, reverting is refused.
 function sealUndo(w) {
   const man = w.undo && w.files && w.files.length ? readManifest(w.undo) : null;
   if (!man || man.project !== state.project) return null;
-  // Vrátenie by zmazalo aj ručnú úpravu niektorého zo súborov úlohy.
+  // Reverting would also delete a manual edit of one of the task files.
   if (w.files.some((f) => (w.touched || []).includes(f.path))) { dropUndo(w.undo); w.undo = null; return null; }
   try {
     man.after = Object.fromEntries(w.files.map((f) => [f.path, fingerprint(f.path)]));
     writeJson(undoPath(w.undo, 'manifest.json'), man);
   } catch (e) {
-    process.stderr.write('DUO: záloha: ' + e.message + '\n');
+    process.stderr.write('DUO: backup: ' + e.message + '\n');
     return null;
   }
   return w.undo;
 }
-// Súbor v projekte, ktorého priečinok nevedie odkazom mimo projektu.
+// A project file whose folder does not lead outside the project through a link.
 function safeTarget(rel) {
   if (!insideProject(rel)) return null;
   const p = path.join(state.project, rel);
@@ -1629,7 +1629,7 @@ async function undoDone(id) {
     const paths = Object.keys(man.after);
     const changed = paths.filter((p) => fingerprint(p) !== man.after[p]);
     if (changed.length) return { error: 'undoChanged', detail: changed.slice(0, 20).join('\n') };
-    // Najprv sa naplánuje všetko, aby sa pri chybe nič nevrátilo napoly.
+    // Plan everything first, so an error does not leave a half-reverted state.
     const plan = [];
     const kept = [];
     for (const rel of paths) {
@@ -1640,7 +1640,7 @@ async function undoDone(id) {
         if (pre.n && !fs.existsSync(undoPath(key, pre.n))) return { error: 'undoMissing' };
         plan.push({ rel, target, pre });
       } else if ((await gitRead(['cat-file', '-e', `${man.head}:./${rel}`])) !== null) plan.push({ rel, target, git: true });
-      // Súbor, ktorý git predtým ignoroval, mohol existovať už pred úlohou – nemaže sa.
+      // A file git ignored before may have existed before the task – it is not deleted.
       else if (man.ignored.some((i) => i === rel || (i.endsWith('/') && rel.startsWith(i))) || man.after[rel] === 'other') kept.push(rel);
       else plan.push({ rel, target, remove: true });
     }
@@ -1658,7 +1658,7 @@ async function undoDone(id) {
     }
     dropUndo(key);
     const { undo, files, ...params } = m.params;
-    // Pamäť agentov by tvrdila, že zmeny v projekte sú.
+    // The agents' memory would claim that the changes are in the project.
     m.params = { ...params, fresh: params.pending ? true : params.fresh, undone: { count: plan.length, kept } };
     upd(m);
     if (state.wf && state.wf.doneId === m.id) { retireOffer(); state.wf.files = []; delete state.wf.undo; save(); }
@@ -1666,25 +1666,25 @@ async function undoDone(id) {
   } finally { committing = false; }
 }
 
-// Súbory zmenené mimo agenta od jeho posledného zásahu (napr. počas čakania na odpoveď).
+// Files changed outside the agent since its last write (e.g. while waiting for an answer).
 function noteOutsideEdits(w, now) {
   if (!w.mark || !now) return;
   const edited = changedFiles(w.mark, now).map((f) => f.path);
   if (!edited.length) return;
   w.touched = [...new Set([...(w.touched || []), ...edited])];
-  // Cudziu úpravu súboru, na ktorý agent nesiahol, mu nepripisujeme.
+  // A foreign edit of a file the agent did not touch is not attributed to it.
   for (const p of edited) {
     if (!w.base || (w.files || []).some((f) => f.path === p)) continue;
     if (now[p]) w.base[p] = now[p]; else delete w.base[p];
   }
 }
 
-// Predvolená správa komitu: prvý riadok zadania.
+// Default commit message: the first line of the task.
 function commitMessage(w) {
   const line = str((w.task && w.task[0]) || '').split('\n')[0].replace(/\s+/g, ' ').replace(/[.\s]+$/, '');
   return line.length > 72 ? line.slice(0, 71).replace(/\s+\S*$/, '') + '…' : line;
 }
-// Hotovo: ak ostali nekomitnuté zmeny, správa nesie ich zoznam (rozhranie ponúkne komit).
+// Done: if uncommitted changes remain, the message lists them (the interface offers a commit).
 async function finishWf(w) {
   w.waiting = null;
   if (process.env.DUO_FAKE_FAIL && fs.existsSync(process.env.DUO_FAKE_FAIL)) throw new Error('simulated failure');
@@ -1693,12 +1693,12 @@ async function finishWf(w) {
   noteOutsideEdits(w, snap);
   if (snap) w.mark = snap;
   const files = snap ? w.files.filter((f) => snap[f.path]).map((f) => ({ path: f.path, pre: f.pre, add: snap[f.path].add, del: snap[f.path].del })) : [];
-  // Staršie „Hotovo“ toho istého postupu už neponúka akcie.
+  // An older done card of the same workflow no longer offers actions.
   const old = w.doneId && findMsg(w.doneId);
   if (old) { old.params = old.params.commit ? { ...old.params, pending: false } : {}; upd(old); }
   const target = files.length ? await pushTarget() : null;
   if (state.wf !== w) return;
-  // Po komite sa už nevracia (zmeny sú v histórii).
+  // No reverting after a commit (the changes are in the history).
   const undo = w.commit || (w.files && w.files.length && !snap) ? null : sealUndo(w);
   setStep(w, 'done');
   w.doneId = sys('done', {
@@ -1706,19 +1706,19 @@ async function finishWf(w) {
     ...(files.length ? { files, message: commitMessage(w), target } : {}),
     ...(undo ? { undo, undoFiles: w.files.map((f) => f.path) } : {}),
     ...(w.open && w.open.length ? { open: w.open } : {}),
-    // Karta prizná, či kód niekto skontroloval a či agent potvrdil dokončenie.
+    // The card says whether the code was checked and whether the agent confirmed completion.
     review: w.review || 'none',
     ...(w.unconfirmed ? { unconfirmed: true } : {}),
   }).id;
 }
 
-// Komit iba súborov zo správy „Hotovo“. Push iba na výslovné kliknutie.
+// Commits only the files of the done message. Push only on an explicit click.
 function gitWrite(args) {
   return new Promise((r) => execFile('git', ['--literal-pathspecs', ...args], { cwd: state.project, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 8e6, timeout: 60000 }, (e, out, err) => r({ ok: !e, out: String(out), err: str(err) || str(out) || (e && e.message) })));
 }
-// Heslo alebo token v adrese sa nikdy nezobrazí.
+// A password or token in a URL is never shown.
 const redact = (t) => String(t || '').replace(/\/\/[^/@\s]+@/g, '//');
-// Kam by išiel push aktuálnej vetvy; null, ak vetva nemá vzdialený náprotivok.
+// Where a push of the current branch would go; null if the branch has no upstream.
 async function pushTarget() {
   const up = await gitWrite(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}']);
   if (!up.ok) return null;
@@ -1771,11 +1771,11 @@ async function commitDone(id, message, push) {
 }
 
 // ---------------------------------------------------------------------------
-// Používateľské akcie
+// User actions
 
-// Prvá správa po „Hotovo“: ak je to zapnuté, agenti dostanú nové relácie.
+// First message after a task is done: if enabled, agents get new sessions.
 function startFreshIfDue() {
-  // Počas rozbehnutej úlohy si agenti pamäť nechávajú.
+  // Agents keep their memory while a task is in progress.
   if (state.wf && state.wf.step !== 'done') return;
   const done = [...state.messages].reverse().find((m) => m.kind === 'sys' && m.key === 'done');
   if (!done || !done.params.pending) return;
@@ -1800,7 +1800,7 @@ async function onMessage(text, to, images = []) {
   const ep = epoch;
   startFreshIfDue();
   push({ kind: 'user', to, text, images });
-  // Čo používateľ napíše počas rozbehnutej úlohy, patrí k nej.
+  // Whatever the user writes during a task belongs to it.
   const w = state.wf;
   const inTask = !!w && w.step !== 'done' && w.step !== 'proposal';
   if (inTask) {
@@ -1811,7 +1811,7 @@ async function onMessage(text, to, images = []) {
     }
   }
   stopAuto();
-  // Zastav automatické kroky a procesy agentov, ktorým ide nová správa.
+  // Stop automatic steps and processes of the agents that receive a new message.
   const kills = [];
   for (const a of AGENTS) {
     const run = running[a];
@@ -1820,13 +1820,13 @@ async function onMessage(text, to, images = []) {
     if (to.includes(a) || (m && m.auto)) kills.push(killAgent(a));
   }
   await Promise.all(kills);
-  // Nechaj prerušené kroky dokončiť ich stav (halted).
+  // Let interrupted steps finish their state (halted).
   await new Promise((r) => setTimeout(r, 0));
   if (ep !== epoch) return;
 
-  // Správa je vždy rozhovor. Posúdenie sa spúšťa iba tlačidlom pod odpoveďou.
+  // A message is always a conversation. A review starts only with the button under an answer.
   if (inTask) {
-    // Odpoveď počas úlohy nie je nový návrh, karty a „Pokračovať“ ostávajú platné.
+    // An answer during a task is not a new proposal; cards and Continue stay valid.
     await Promise.all(to.map(async (a) => {
       const res = await runAgent(a, '', P().free({ text }), { images, reply: 'answer' });
       if (res.status === 'ok') markSeen(w, a, images);
@@ -1903,7 +1903,7 @@ function onDecision(body) {
       w.waiting = null;
       delete w.base;
       stopAuto();
-      // Ak už niečo zmenil, ponúkne sa komit alebo vrátenie.
+      // If something was already changed, offer a commit or a revert.
       if (w.files && w.files.length) track(finishWf(w));
       else { state.wf = null; emitWf(); sys('endedNoChange'); }
       return null;
@@ -1949,7 +1949,7 @@ async function onStop() {
   save();
 }
 
-// Odchod z otvoreného chatu: zastaví agentov, uloží ho a otvorí ďalší.
+// Leaving the open chat: stops agents, saves it and opens the next one.
 async function switchChat(next) {
   if (committing) return 'commitBusy';
   if (switching) return 'switching';
@@ -1966,7 +1966,7 @@ async function switchChat(next) {
   } finally { switching = false; }
 }
 
-// Nový chat: doterajší ostane v histórii. Projekt ostane.
+// New chat: the current one stays in the history. The project stays.
 async function newChat() {
   if (!state.messages.length) return null;
   return switchChat(emptyChat(state.project));
@@ -1979,9 +1979,9 @@ async function openChat(id) {
   return switchChat(chat);
 }
 
-// Hľadanie bez ohľadu na veľkosť písmen a diakritiku.
+// Search regardless of letter case and diacritics.
 const plain = (t) => String(t || '').normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-// Čísla chatov, ktoré majú hľadaný text v správach používateľa alebo agentov.
+// Ids of chats whose user or agent messages contain the searched text.
 function searchChats(query) {
   const q = plain(query).trim();
   const ids = new Set(chats.keys());
@@ -1992,7 +1992,7 @@ function searchChats(query) {
   });
 }
 
-// Zmaže chat z histórie aj s jeho obrázkami.
+// Deletes a chat from the history together with its images.
 async function deleteChat(id) {
   const open = id === state.id && state.messages.length > 0;
   if (!open && !chats.has(id)) return 'chatMissing';
@@ -2004,14 +2004,14 @@ async function deleteChat(id) {
   if (!meta) return null;
   fs.rmSync(chatPath(id), { force: true });
   chats.delete(id);
-  try { for (const n of fs.readdirSync(UNDO_DIR)) if (n.startsWith(id + '-')) dropUndo(n); } catch { /* žiadne zálohy */ }
+  try { for (const n of fs.readdirSync(UNDO_DIR)) if (n.startsWith(id + '-')) dropUndo(n); } catch { /* no backups */ }
   const used = new Set([...chats.values()].flatMap((c) => c.images));
   for (const img of meta.images) if (IMG_NAME.test(img) && !used.has(img)) fs.rmSync(imagePath(img), { force: true });
   emitChats();
   return null;
 }
 
-// Okno macOS na výber priečinka (osascript). Vráti cestu, null pri zrušení, alebo chybu.
+// macOS folder picker (osascript). Returns a path, null when cancelled, or an error.
 let picking = false;
 const PICK_SCRIPT = [
   'on run argv',
@@ -2038,7 +2038,7 @@ function pickFolder() {
   });
 }
 
-// Otvorí Terminál v priečinku otvoreného projektu.
+// Opens Terminal in the folder of the open project.
 function openTerminal() {
   if (!fs.existsSync(state.project)) return Promise.resolve('folderMissing');
   if (process.env.DUO_FAKE_TERMINAL) { fs.writeFileSync(process.env.DUO_FAKE_TERMINAL, state.project); return Promise.resolve(null); }
@@ -2048,7 +2048,7 @@ function openTerminal() {
 
 async function setProject(p) {
   if (committing) return 'commitBusy';
-  // Prázdna alebo relatívna cesta by ukázala na priečinok samotného DUO.
+  // An empty or relative path would point to DUO's own folder.
   const typed = untilde(str(p));
   if (!path.isAbsolute(typed)) return 'folderMissing';
   const abs = path.resolve(typed);
@@ -2056,7 +2056,7 @@ async function setProject(p) {
   try { st = fs.statSync(abs); } catch { return 'folderMissing'; }
   if (!st.isDirectory()) return 'notFolder';
   if (abs === state.project) return null;
-  // Chat patrí k jednému projektu: pri rozpísanom chate sa pre nový projekt začne nový.
+  // A chat belongs to one project: for a new project, a chat in progress starts a new one.
   if (state.messages.length) return switchChat(emptyChat(abs));
   state.project = abs;
   state.sessions = { cl: null, cx: null };
@@ -2073,20 +2073,20 @@ function fail(e) {
 }
 
 // ---------------------------------------------------------------------------
-// Panel Projekt: strom súborov a nekomitnuté zmeny. Iba čítanie.
+// Project panel: file tree and uncommitted changes. Read only.
 
 const MAX_FILES = 5000;
 const MAX_DIFF_ROWS = 2000;
 const MAX_FILE_BYTES = 1e6;
 
-// Konfigurácia repozitára nesmie pri čítaní spúšťať príkazy ani zapisovať do indexu.
+// Repository configuration must not run commands or write to the index while reading.
 function gitRead(args) {
   return new Promise((r) => execFile('git', ['--literal-pathspecs', '-c', 'core.fsmonitor=false', ...args], { cwd: state.project, env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0' }, maxBuffer: 16e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
 }
 const zList = (out) => String(out || '').split('\0').filter(Boolean);
 const DIFF_FLAGS = ['--relative', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color'];
 
-// Obyčajný súbor v projekte, ktorý nie je binárny ani príliš veľký.
+// A regular project file that is neither binary nor too large.
 function readText(rel) {
   try {
     const p = path.join(state.project, rel);
@@ -2112,20 +2112,20 @@ async function gitChanges() {
       if (m && map.has(m[3])) Object.assign(map.get(m[3]), { add: Number(m[1]) || 0, del: Number(m[2]) || 0 });
     }
   }
-  // Nové súbory (a v repozitári bez komitu všetky).
+  // New files (and all of them in a repository without commits).
   const fresh = zList(await gitRead(['ls-files', '-z', '--others', ...(head === null ? ['--cached'] : []), '--exclude-standard']));
   fresh.slice(0, MAX_FILES).forEach((f, i) => map.set(f, { status: 'A', add: i < 300 ? textLines(readText(f).text).length : 0, del: 0 }));
   return map;
 }
 
-// Cesta z požiadavky musí ostať v priečinku projektu.
+// A path from a request must stay inside the project folder.
 function insideProject(rel) {
   const abs = path.resolve(state.project, rel);
   if (abs === state.project) return abs;
   return abs.startsWith(state.project.replace(/\/$/, '') + path.sep) ? abs : null;
 }
 
-// V gite celý zoznam súborov (bez ignorovaných), inak iba obsah jedného priečinka.
+// In git the whole file list (without ignored ones), otherwise only the content of one folder.
 async function listFiles(dir) {
   const project = state.project;
   if (!fs.existsSync(project)) return { error: 'folderMissing' };
@@ -2134,7 +2134,7 @@ async function listFiles(dir) {
     const changes = await gitChanges();
     const all = [...new Set([...zList(tracked), ...changes.keys()])];
     if (all.length) {
-      // Zmenené súbory sa pri skracovaní nesmú stratiť.
+      // Changed files must not be lost when truncating.
       all.sort((a, b) => changes.has(b) - changes.has(a) || (a < b ? -1 : 1));
       return { project, git: true, truncated: all.length > MAX_FILES, files: all.slice(0, MAX_FILES).map((p) => ({ path: p, ...changes.get(p) })) };
     }
@@ -2143,11 +2143,11 @@ async function listFiles(dir) {
   if (!abs) return { error: 'invalidChoice' };
   let entries = [];
   try {
-    // Odkaz na priečinok mimo projektu sa neotvára.
+    // A link to a folder outside the project is not opened.
     const real = fs.realpathSync(abs), root = fs.realpathSync(project);
     if (real !== root && !real.startsWith(root.replace(/\/$/, '') + path.sep)) return { error: 'invalidChoice' };
     entries = fs.readdirSync(abs, { withFileTypes: true });
-  } catch { /* nečitateľný priečinok */ }
+  } catch { /* unreadable folder */ }
   const files = entries
     .filter((e) => e.name !== '.git' && e.name !== '.DS_Store')
     .slice(0, MAX_FILES)
@@ -2155,7 +2155,7 @@ async function listFiles(dir) {
   return { project, git: false, dir, truncated: entries.length > MAX_FILES, files };
 }
 
-// Riadky diffu: [druh ('@', '+', '-', ' '), číslo riadka, text].
+// Diff rows: [kind ('@', '+', '-', ' '), line number, text].
 async function fileDiff(rel) {
   if (!rel || !insideProject(rel)) return { error: 'invalidChoice' };
   const change = (await gitChanges()).get(rel);
@@ -2186,7 +2186,7 @@ async function fileDiff(rel) {
 }
 
 // ---------------------------------------------------------------------------
-// Verzie CLI
+// CLI versions
 
 function version(agent) {
   return new Promise((resolve) => {
@@ -2200,7 +2200,7 @@ function version(agent) {
 }
 
 // ---------------------------------------------------------------------------
-// Ikony
+// Icons
 
 function fetchText(url, depth = 0) {
   return new Promise((resolve, reject) => {
@@ -2212,7 +2212,7 @@ function fetchText(url, depth = 0) {
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
       let d = '';
       res.setEncoding('utf8');
-      res.on('data', (c) => { d += c; if (d.length > 100000) req.destroy(new Error('príliš veľký súbor')); });
+      res.on('data', (c) => { d += c; if (d.length > 100000) req.destroy(new Error('file too large')); });
       res.on('end', () => resolve(d));
     });
     req.on('timeout', () => req.destroy(new Error('timeout')));
@@ -2229,11 +2229,11 @@ async function ensureIcons() {
     if (fs.existsSync(file)) continue;
     try {
       let svg = (await fetchText(url)).trim();
-      if (!/^<svg[\s>][\s\S]*<\/svg>$/i.test(svg) || /<script|on\w+\s*=/i.test(svg)) throw new Error('neplatné SVG');
+      if (!/^<svg[\s>][\s\S]*<\/svg>$/i.test(svg) || /<script|on\w+\s*=/i.test(svg)) throw new Error('invalid SVG');
       svg = svg.replace(/<svg(?![^>]*\sfill=)/i, '<svg fill="#ffffff"');
       fs.writeFileSync(file, svg);
       got = true;
-    } catch { /* náhrada: písmeno v kruhu */ }
+    } catch { /* fallback: a letter in a circle */ }
   }
   if (got) emit({ t: 'icons', icons: icons() });
 }
@@ -2323,9 +2323,9 @@ async function handler(req, res) {
     if (req.method === 'POST') {
       if (!String(req.headers['content-type'] || '').startsWith('application/json')) return send(res, 415, { error: 'json' });
       const body = await readBody(req, p === '/api/upload' ? 15e6 : 1e6);
-      // Počas prepínania chatu sa neprijímajú zmeny, aby neskončili v nesprávnom chate.
+      // No changes are accepted while switching chats, so they do not end up in the wrong chat.
       if (switching && !['/api/upload', '/api/lang', '/api/stop'].includes(p)) return send(res, 409, { error: 'switching' });
-      // Kým beží komit, push alebo vrátenie, ďalšie git príkazy musia ostať v tom istom projekte.
+      // While a commit, push or revert runs, further git commands must stay in the same project.
       if (committing && !['/api/upload', '/api/lang', '/api/stop'].includes(p)) return send(res, 409, { error: 'commitBusy' });
       if (p === '/api/message') {
         const to = Array.isArray(body.to) ? AGENTS.filter((a) => body.to.includes(a)) : [];
@@ -2383,7 +2383,7 @@ async function handler(req, res) {
         const err = await resumeWf();
         return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
       }
-      // Počkať na agenta, ktorý sa dlho neozval.
+      // Wait for an agent that has been silent for a long time.
       if (p === '/api/wait') {
         const m = findMsg(str(body.id));
         if (!m || m.kind !== 'agent' || m.status !== 'running' || !running[m.agent]) return send(res, 409, { error: 'decisionInvalid' });
@@ -2416,18 +2416,18 @@ async function handler(req, res) {
 }
 
 // ---------------------------------------------------------------------------
-// Štart
+// Start
 
 function openBrowser(url) {
   if (process.env.DUO_NO_OPEN) return;
-  try { spawn('open', [url], { stdio: 'ignore', detached: true }).unref(); } catch { /* bez prehliadača */ }
+  try { spawn('open', [url], { stdio: 'ignore', detached: true }).unref(); } catch { /* no browser */ }
 }
 
-// Agenti bežia vo vlastných skupinách procesov, signál z Terminálu nedostanú – ukončí ich server.
+// Agents run in their own process groups and do not get the Terminal signal – the server ends them.
 function killRunning() {
   for (const a of AGENTS) {
     const run = running[a];
-    if (run) { try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { /* už skončil */ } }
+    if (run) { try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { /* already finished */ } }
   }
 }
 function shutdown() {
@@ -2439,20 +2439,20 @@ function shutdown() {
 if (require.main === module) {
   loadState();
   const server = http.createServer((req, res) => {
-    handler(req, res).catch((e) => { process.stderr.write('DUO: požiadavka: ' + e.message + '\n'); res.destroy(); });
+    handler(req, res).catch((e) => { process.stderr.write('DUO: request: ' + e.message + '\n'); res.destroy(); });
   });
   const url = `http://${HOST}:${PORT}`;
   server.on('error', (e) => {
     if (e.code === 'EADDRINUSE') {
-      console.log(`DUO už beží na ${url} · already running at ${url}`);
+      console.log(`DUO is already running at ${url}`);
       openBrowser(url);
       process.exit(0);
     }
-    console.error('DUO: server sa nepodarilo spustiť / could not start the server: ' + e.message);
+    console.error('DUO: could not start the server: ' + e.message);
     process.exit(1);
   });
   server.listen(PORT, HOST, () => {
-    console.log(`DUO beží na ${url} · running at ${url}  (Ctrl+C)`);
+    console.log(`DUO is running at ${url}  (Ctrl+C)`);
     openBrowser(url);
     ensureIcons().catch(() => {});
   });
@@ -2460,7 +2460,7 @@ if (require.main === module) {
   process.on('SIGTERM', shutdown);
   process.on('SIGHUP', shutdown);
   process.on('exit', killRunning);
-  // Po zatvorení okna Terminálu sa už nedá vypisovať.
+  // Output is no longer possible after the Terminal window is closed.
   for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
 }
 

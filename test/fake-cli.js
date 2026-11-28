@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 'use strict';
-// Testovacia náhrada za `claude` a `codex`. Vypisuje vzorové JSON udalosti.
-// Prostredie: DUO_FAKE_CTRL (JSON súbor {scenario, delay}) alebo DUO_FAKE_SCENARIO
+// Test stand-in for `claude` and `codex`. Prints sample JSON events.
+// Environment: DUO_FAKE_CTRL (JSON file {scenario, delay}) or DUO_FAKE_SCENARIO
 // (agree|converge|stuck|invalid|cxfail|nochange|ask|askfix|noblock|unfixed|nofix|skiphigh),
-// DUO_FAKE_DELAY (ms), DUO_FAKE_LOG (súbor so záznamom volaní).
+// DUO_FAKE_DELAY (ms), DUO_FAKE_LOG (file recording the calls).
 
 const fs = require('fs');
 const path = require('path');
@@ -12,7 +12,7 @@ const crypto = require('crypto');
 const tool = process.argv[2] === 'codex' ? 'codex' : 'claude';
 const args = process.argv.slice(3);
 let ctrl = {};
-try { ctrl = JSON.parse(fs.readFileSync(process.env.DUO_FAKE_CTRL, 'utf8')); } catch { /* predvolené */ }
+try { ctrl = JSON.parse(fs.readFileSync(process.env.DUO_FAKE_CTRL, 'utf8')); } catch { /* defaults */ }
 const scenario = ctrl.scenario || process.env.DUO_FAKE_SCENARIO || 'agree';
 const delay = Number(ctrl.delay ?? process.env.DUO_FAKE_DELAY) || 0;
 
@@ -51,24 +51,24 @@ if (scenario === 'cxfail' && tool === 'codex' && role === 'author') {
   process.exit(1);
 }
 
-// Pri anglických pokynoch odpovedá po anglicky.
+// Answers in English to English instructions.
 const EN = /Write in English|in English\.|did not have a valid duo block/.test(prompt);
-// pretty: pekný slovenský obsah pre snímky do README (testy používajú krátke texty).
+// pretty: nice Slovak content for the README screenshots (tests use short texts).
 const PRETTY = !!ctrl.pretty;
 const L = (sk, en, skPretty) => (EN ? en : PRETTY && skPretty !== undefined ? skPretty : sk);
 
 const duo = (o) => '```duo\n' + JSON.stringify(o) + '\n```';
-// Stav práce agenta.
+// State of the agent's work.
 const done = '\n\n' + duo({ status: 'done' });
 const ask = () => '\n\n' + duo({ status: 'question', question: L('Ktorý formát?', 'Which format?'), options: ['CSV', 'JSON'] });
 const ids = [...prompt.matchAll(/^- (P\d+) /gm)].map((m) => m[1]);
 
 function answer() {
-  // say: pevný text odpovede (test zobrazenia).
+  // say: fixed answer text (display test).
   if (ctrl.say) return { text: ctrl.say };
   switch (role) {
     case 'author':
-      // kind: odpoveď označí ako návrh, otázku alebo bežnú odpoveď.
+      // kind: marks the answer as a proposal, question or ordinary answer.
       if (ctrl.kind) return { text: L('Ktorú možnosť chceš?', 'Which option do you want?') + '\n\n' + duo({ kind: ctrl.kind }) };
       return { acts: [['Read', { file_path: path.join(process.cwd(), 'src/app.js') }], ['Grep', { pattern: 'export' }]], text: L('## Návrh: export do CSV\n\n- Autor: ' + tool + '\n- Nový endpoint `GET /export`\n- **Stĺpce**: číslo, dátum\n\n| A | B |\n|---|---|\n| 1 | <b>x</b> |', '## Invoice export to CSV\n\n- New endpoint `GET /api/invoices/export?from=&to=`\n- Stream rows from the database into the response\n- **Columns**: number, date, customer, amount, VAT, status\n- Tests for the date filter and an empty result', '## Export faktúr do CSV\n\n- Nový endpoint `GET /api/invoices/export?from=&to=`\n- Riadky z databázy streamovať priamo do odpovede\n- **Stĺpce**: číslo, dátum, odberateľ, suma, DPH, stav\n- Testy pre filter dátumu a prázdny výsledok') };
     case 'review':
@@ -86,16 +86,16 @@ function answer() {
       return { acts: [['Read', { file_path: 'README.md' }]], text: duo({ verdict: pts.every((p) => p.status === 'agree') ? 'agree' : 'disagree', points: pts }) };
     }
     case 'implement':
-      // nochange: bez odpovede používateľa sa iba opýta a nič nezmení.
-      if (scenario === 'nochange' && !prompt.includes('ODPOVED')) return { text: L('Môžem obnoviť súbory?', 'May I restore the files?') + done };
-      // Náhodný obsah, aby každá implementácia znamenala zmenu.
-      // touch: iba prepíše zadané súbory.
-      // chmod: zmení iba práva súborov.
+      // nochange: without an answer from the user it only asks and changes nothing.
+      if (scenario === 'nochange' && !prompt.includes('ANSWER')) return { text: L('Môžem obnoviť súbory?', 'May I restore the files?') + done };
+      // Random content, so every implementation means a change.
+      // touch: only overwrites the given files.
+      // chmod: changes only file permissions.
       if (write && ctrl.chmod) { for (const f of ctrl.chmod) fs.chmodSync(path.join(process.cwd(), f), 0o755); }
       else if (write && ctrl.touch) { for (const f of ctrl.touch) fs.writeFileSync(path.join(process.cwd(), f), crypto.randomUUID() + '\n'); }
       else if (write) fs.writeFileSync(path.join(process.cwd(), 'impl.txt'), `riadok 1\nriadok 2 ${crypto.randomUUID()}\n`);
-      // ask: niečo zmení a popritom sa opýta; noblock: zabudne na blok so stavom.
-      return { acts: [['Write', { file_path: path.join(process.cwd(), 'impl.txt') }], ['Bash', { command: 'npm test' }]], text: L('Hotovo. Testy: 3 z 3 prešli.', 'Done. The export streams row by row. Tests: 14 of 14 passed.', 'Hotovo. Export streamuje po riadkoch. Testy: 14 z 14 prešlo.') + (scenario === 'ask' && !prompt.includes('ODPOVED') ? ask() : scenario === 'noblock' ? '' : done) };
+      // ask: changes something and also asks; noblock: forgets the status block.
+      return { acts: [['Write', { file_path: path.join(process.cwd(), 'impl.txt') }], ['Bash', { command: 'npm test' }]], text: L('Hotovo. Testy: 3 z 3 prešli.', 'Done. The export streams row by row. Tests: 14 of 14 passed.', 'Hotovo. Export streamuje po riadkoch. Testy: 14 z 14 prešlo.') + (scenario === 'ask' && !prompt.includes('ANSWER') ? ask() : scenario === 'noblock' ? '' : done) };
     case 'codereview':
       return { acts: [['Bash', { command: 'git status' }], ['Bash', { command: 'git diff' }]], text: L('Našiel som 3 veci:', 'I found 3 things:') + '\n\n' + duo({ findings: [
         { id: 'F1', severity: 'high', file: 'impl.txt', line: 1, title: L('Úvodzovky', 'Quotes in the note field', 'Úvodzovky v poli „poznámka“'), text: L('Chýba escapovanie.', 'A value with ; or a quote breaks the row.', 'Hodnota s ; alebo úvodzovkou rozbije riadok.') },
@@ -113,7 +113,7 @@ function answer() {
         { id: 'F3', decision: 'ask', reason: L('V rozpore s dohodou.', 'Conflicts with the agreement – stream without a limit.', 'V rozpore s dohodou – stream bez limitu.'), question: L('Má mať export limit?', 'Codex recommends a 10,000 row limit; we agreed on a stream without a limit. Which one?', 'Codex odporúča limit 10 000 riadkov, dohodli sme sa na streame bez limitu. Ako to má byť?'), options: L(['Bez limitu', 'Limit 10 000'], ['No limit', 'Limit 10,000 rows'], ['Bez limitu', 'Limit 10 000 riadkov']) }] }) };
     case 'fix':
       if (write && scenario !== 'nofix') fs.appendFileSync(path.join(process.cwd(), 'impl.txt'), 'oprava\n');
-      return { acts: [['Edit', { file_path: path.join(process.cwd(), 'impl.txt') }]], text: L('Opravené F1. Testy prešli.', 'Fixed F1 (RFC 4180 escaping, test added). Tests: 15 of 15 passed.', 'Opravené F1 (escapovanie podľa RFC 4180, pridaný test). Testy: 15 z 15 prešlo.') + (scenario === 'askfix' && !prompt.includes('ODPOVED') ? ask() : done) };
+      return { acts: [['Edit', { file_path: path.join(process.cwd(), 'impl.txt') }]], text: L('Opravené F1. Testy prešli.', 'Fixed F1 (RFC 4180 escaping, test added). Tests: 15 of 15 passed.', 'Opravené F1 (escapovanie podľa RFC 4180, pridaný test). Testy: 15 z 15 prešlo.') + (scenario === 'askfix' && !prompt.includes('ANSWER') ? ask() : done) };
     case 'recheck':
       return { text: duo({ findings: scenario === 'unfixed' ? [{ id: 'F1', severity: 'high', file: 'impl.txt', line: 1, title: L('Úvodzovky', 'Quotes'), text: L('Stále chýba escapovanie.', 'Escaping is still missing.') }] : [] }) };
     case 'repair':
@@ -142,7 +142,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
     out({ type: 'rate_limit_event' });
     out({ type: 'result', subtype: 'success', is_error: false, result: a.text, session_id: session, usage: { input_tokens: 4, cache_creation_input_tokens: 2400, cache_read_input_tokens: 22000, output_tokens: 650 } });
   } else {
-    // Záznam relácie s modelom, ako ho zapisuje codex (iba do testovacieho CODEX_HOME).
+    // Session log with the model, as codex writes it (only into the test CODEX_HOME).
     if (process.env.CODEX_HOME) {
       const dir = path.join(process.env.CODEX_HOME, 'sessions', '2026', '01', '01');
       fs.mkdirSync(dir, { recursive: true });
@@ -163,10 +163,10 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
     }
     await sleep(delay);
     out({ type: 'item.completed', item: { id: 'm', type: 'agent_message', text: a.text } });
-    // Súčet za reláciu, ako ho hlási codex.
+    // Total for the session, as codex reports it.
     const store = (process.env.DUO_FAKE_CTRL || path.join(require('os').tmpdir(), 'duo-fake')) + '.turns.json';
     let turns = {};
-    try { turns = JSON.parse(fs.readFileSync(store, 'utf8')); } catch { /* prvý ťah */ }
+    try { turns = JSON.parse(fs.readFileSync(store, 'utf8')); } catch { /* first turn */ }
     const n = (turns[session] = (turns[session] || 0) + 1);
     fs.writeFileSync(store, JSON.stringify(turns));
     out({ type: 'turn.completed', usage: { input_tokens: 31000 * n, cached_input_tokens: 24000 * n, output_tokens: 480 * n } });

@@ -1,5 +1,5 @@
-// DUO.app – vlastné okno pre DUO. Spustí server (start.command), zobrazí ho a pri ukončení ho zastaví.
-// Zostavenie: ./macos/build.sh
+// DUO.app – an own window for DUO. Starts the server (start.command), shows it and stops it on quit.
+// Build: ./macos/build.sh
 
 import Cocoa
 import UserNotifications
@@ -14,7 +14,7 @@ func t(_ sk: String, _ en: String) -> String { slovak ? sk : en }
 final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
     var window: NSWindow!
     var web: WKWebView!
-    var server: Process? // iba server, ktorý spustila táto appka
+    var server: Process? // only the server started by this app
     var output = ""
     var signals: [DispatchSourceSignal] = []
 
@@ -23,7 +23,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         buildWindow()
         UNUserNotificationCenter.current().delegate = self
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        // Ukončenie signálom (napr. pri odhlásení) musí zastaviť aj server.
+        // Quitting by a signal (e.g. on logout) must stop the server too.
         for number in [SIGTERM, SIGINT] {
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
@@ -31,13 +31,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
             source.resume()
             signals.append(source)
         }
-        // Ak DUO už beží (napr. z Terminálu), iba sa k nemu pripojí.
+        // If DUO is already running (e.g. from Terminal), just connect to it.
         checkServer { running in
             if running { self.load() } else { self.startServer() }
         }
     }
 
-    // Zatvorenie okna appku neukončí, aby sa nezastavil pracujúci agent. Ukončí ju Cmd+Q.
+    // Closing the window does not quit the app, so a working agent is not stopped. Cmd+Q quits it.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         window.makeKeyAndOrderFront(nil)
         return true
@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
 
     func applicationWillTerminate(_ notification: Notification) {
         guard let process = server, process.isRunning else { return }
-        process.terminate() // server pri SIGTERM zastaví agentov a uloží chat
+        process.terminate() // on SIGTERM the server stops the agents and saves the chat
         process.waitUntilExit()
     }
 
@@ -69,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
                           "The DUO folder was not found:\n\(dir)\n\nIf you moved it, run macos/build.sh again."))
         }
         let process = Process()
-        // Prihlasovací shell dá serveru rovnaké PATH ako v Termináli (node, claude, codex).
+        // A login shell gives the server the same PATH as in Terminal (node, claude, codex).
         process.executableURL = URL(fileURLWithPath: "/bin/zsh")
         process.arguments = ["-ilc", "exec \"$0\"", script]
         var environment = env
@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         checkServer { running in
             if running { return self.load() }
             if self.server?.isRunning != true || attempt > 100 {
-                // Krátke čakanie, aby sa stihol načítať výpis chyby.
+                // A short wait so the error output can be read.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                     self.fail(t("Server DUO sa nespustil.", "The DUO server did not start.") + "\n\n" + self.output)
                 }
@@ -115,11 +115,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         NSApp.terminate(nil)
     }
 
-    // MARK: - Okno
+    // MARK: - Window
 
     func buildWindow() {
         let config = WKWebViewConfiguration()
-        // Záhlavie okna sa prispôsobí svetlému alebo tmavému režimu stránky.
+        // The window title bar follows the light or dark mode of the page.
         config.userContentController.add(self, name: "theme")
         config.userContentController.add(self, name: "notify")
         config.userContentController.addUserScript(WKUserScript(
@@ -150,7 +150,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         window.appearance = NSAppearance(named: message.body as? String == "dark" ? .darkAqua : .aqua)
     }
 
-    // Upozornenie, keď agent skončí alebo čaká – iba ak sa používateľ pozerá inam.
+    // Notification when an agent finishes or waits – only if the user is looking elsewhere.
     func notify(_ body: Any) {
         guard !NSApp.isActive, let data = body as? [String: String] else { return }
         let content = UNMutableNotificationContent()
@@ -160,7 +160,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "duo", content: content, trigger: nil))
     }
 
-    // Klik na upozornenie otvorí okno DUO.
+    // Clicking a notification opens the DUO window.
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler done: @escaping () -> Void) {
         DispatchQueue.main.async {
@@ -170,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         done()
     }
 
-    // Potvrdenia zo stránky (zmazanie chatu, odchod počas práce agenta).
+    // Confirmations from the page (deleting a chat, leaving while an agent works).
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         let alert = NSAlert()
@@ -187,7 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         alert.beginSheetModal(for: window) { _ in completionHandler() }
     }
 
-    // Odkazy do nového okna a cudzie stránky sa otvoria v prehliadači.
+    // Links to a new window and foreign pages open in the browser.
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = action.request.url, ["http", "https"].contains(url.scheme) { NSWorkspace.shared.open(url) }
@@ -203,7 +203,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKUIDelegate, WKNaviga
         decisionHandler(.allow)
     }
 
-    // MARK: - Menu (bez neho by nefungovali Cmd+C, Cmd+V ani Cmd+Q)
+    // MARK: - Menu (without it Cmd+C, Cmd+V and Cmd+Q would not work)
 
     func buildMenu() {
         let bar = NSMenu()

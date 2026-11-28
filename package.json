@@ -1,7 +1,7 @@
 {
   "name": "duo",
   "version": "1.0.0",
-  "description": "Jeden chat pre Claude Code a Codex",
+  "description": "One chat for Claude Code and Codex",
   "main": "server.js",
   "private": true,
   "engines": {

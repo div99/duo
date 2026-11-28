@@ -16,7 +16,7 @@ html,body{height:100%;margin:0}
 body{-webkit-font-smoothing:antialiased;font-feature-settings:"ss01" 0;background:var(--bg);color:var(--ink);font:15px/1.55 Geist,-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;overflow:hidden;display:flex;position:fixed;inset:0}
 .app{flex:1;display:flex;flex-direction:column;min-height:0}
 button{font:inherit;color:inherit;cursor:pointer;-webkit-user-select:none;user-select:none}
-/* Klik platí na celom tlačidle: text sa neoznačuje a ikona v ňom nezachytáva myš ani sa neťahá. */
+/* The whole button is clickable: its text is not selected and its icon does not capture or drag the mouse. */
 button .av,button img,button svg{pointer-events:none;-webkit-user-drag:none}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .top{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--side);flex-wrap:wrap}
@@ -118,7 +118,7 @@ textarea:focus-visible{outline:none}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes pulse{0%{opacity:.7;transform:scale(.92)}100%{opacity:0;transform:scale(1.25)}}
 
-/* Komponenty z komponenty.html */
+/* Components */
 .stop{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:2px 10px;font-size:12px;min-height:28px;margin-left:auto;transition:border-color .15s}
 .stop:hover{border-color:var(--ink)}
 .next{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
@@ -173,7 +173,7 @@ textarea:focus-visible{outline:none}
 .thm svg{display:block}
 .raw{font-size:12px;color:var(--mute);margin-top:6px}
 
-/* Panel Projekt: strom súborov a zmeny */
+/* Project panel: file tree and changes */
 .app{flex:1 1 0;container:app / inline-size}
 .files{width:420px;flex:none;display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line);background:var(--side)}
 .files[hidden],.shade2[hidden],.split[hidden]{display:none}
@@ -199,11 +199,11 @@ textarea:focus-visible{outline:none}
 .shade2{position:fixed;inset:0;z-index:9;background:rgba(0,0,0,.35)}
 @media(min-width:1101px){.shade2{display:none}}
 @media(max-width:1100px){.files{position:fixed;top:0;bottom:0;right:0;z-index:10;width:min(420px,92vw);box-shadow:0 0 32px rgba(0,0,0,.2)}}
-/* Hlavička sa prispôsobí šírke chatu (aj keď sú otvorené panely). */
+/* The header adapts to the width of the chat (also with panels open). */
 @container app (max-width:1000px){.top .steps{order:3;flex-basis:100%}.top .proj{flex:1 1 0;max-width:none}.top .health .hp:not(.bad){display:none}}
 @container app (max-width:640px){.tmark span,.proj>span{display:none}.top{gap:8px}}
 
-/* História chatov */
+/* Chat history */
 .thm[hidden]{display:none}
 .thm[aria-expanded=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 .hist{width:300px;flex:none;display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--line);background:var(--side)}
@@ -233,9 +233,9 @@ textarea:focus-visible{outline:none}
 @media(min-width:801px){.shade{display:none}}
 @media(max-width:800px){.hist{position:fixed;top:0;bottom:0;left:0;z-index:10;width:min(300px,86vw);box-shadow:0 0 32px rgba(0,0,0,.2)}}
 
-/* Doplnky aplikácie */
+/* App additions */
 .steps:empty{display:none}
-/* Počas postupu na užšom okne ustúpia verzie nástrojov fázam (chýbajúci nástroj ostane viditeľný). */
+/* During a workflow in a narrower window, tool versions give way to the steps (a missing tool stays visible). */
 @media(min-width:601px) and (max-width:1520px){.top:has(.st) .hp:not(.bad){display:none}}
 .proj{display:flex;align-items:center;gap:4px;max-width:34%;flex:0 1 auto}
 .health{flex:none}
@@ -337,7 +337,7 @@ const $ = (id) => document.getElementById(id);
 const col = $('col'), thread = $('thread'), ta = $('ta'), sendBtn = $('send');
 const N = { cl: 'Claude', cx: 'Codex' };
 const L = { cl: 'C', cx: 'X' };
-// ---------- jazyky (SK / EN) ----------
+// ---------- languages (SK / EN) ----------
 const plSk = (n, a, b, c) => (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
 const plEn = (n, a, b) => (n === 1 ? a : b);
 const I18N = {
@@ -481,7 +481,7 @@ function loadSel() {
   return ['cl'];
 }
 
-// ---------- pomocné ----------
+// ---------- helpers ----------
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const frag = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
 const avatar = (a, cls = '') => `<span class="av ${a} ${cls}" aria-hidden="true">${S.icons[a] ? `<img src="${S.icons[a]}" alt="">` : L[a]}</span>`;
@@ -494,7 +494,7 @@ async function api(path, body) {
   } catch { return { ok: false, error: apiErr('noServer') }; }
 }
 
-// ---------- Markdown (všetko HTML sa escapuje) ----------
+// ---------- Markdown (all HTML is escaped) ----------
 function inl(src) {
   const codes = [];
   let s = String(src).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
@@ -577,11 +577,11 @@ function md(src) {
   }
   return out;
 }
-// Odstráni blok duo (aj neúplný počas písania).
+// Removes the duo block (also an incomplete one while it is being written).
 const stripDuo = (t) => String(t || '').replace(/```duo[^\n]*\n[\s\S]*?```/g, '').replace(/```duo[\s\S]*$/, '').trim();
 
 const isBusy = () => !!(S.busy.cl || S.busy.cx);
-// Lišta nad písaním: pokračovanie zastaveného postupu.
+// Bar above the input: continue a stopped workflow.
 function renderFlow() {
   const wf = S.wf || {}, bar = $('flowbar');
   bar.hidden = !wf.resumable;
@@ -596,8 +596,8 @@ $('flowbar').addEventListener('click', async (e) => {
   if (!r.ok) { b.disabled = false; alert(r.error); }
 });
 
-// ---------- horný panel ----------
-// Tlačidlá „Implementovať“ a „Dať posúdiť …“ pod poslednou odpoveďou každého agenta (mimo bežiaceho postupu).
+// ---------- top bar ----------
+// Implement and review buttons under the last answer of each agent (outside a running workflow).
 function reviewableIds() {
   const wf = S.wf || {};
   const ids = new Set();
@@ -605,7 +605,7 @@ function reviewableIds() {
   for (const a of ['cl', 'cx']) {
     let last = null;
     for (const m of S.msgs.values()) if (m.kind === 'agent' && m.agent === a) last = m;
-    // Pod otázkou alebo bežnou odpoveďou tlačidlá nie sú; používateľ odpovie správou.
+    // No buttons under a question or an ordinary answer; the user replies with a message.
     if (last && last.role === '' && last.status === 'done' && !last.err && String(last.text || '').trim() && (!last.reply || last.reply === 'proposal')) ids.add(last.id);
   }
   return ids;
@@ -647,7 +647,7 @@ function renderSteps(wf) {
   const STEPS = T().steps;
   const i = wf.done ? STEPS.length : wf.step;
   const skip = wf.skip || [];
-  // Preskočené fázy ostávajú viditeľné, iba zašednuté a bez fajky.
+  // Skipped steps stay visible, only greyed and without a check mark.
   nav.innerHTML = STEPS.map((s, k) => (skip.includes(k) ? `<span class="st skip" title="${esc(T().skipped)}" aria-label="${s} – ${esc(T().skipped)}">${s}</span>` : `<span class="st${k < i ? ' done' : k === i ? ' on' : ''}"${k === i ? ' aria-current="step"' : ''}>${s}</span>`)).join('');
   const on = nav.querySelector('.on');
   if (on && nav.scrollWidth > nav.clientWidth) on.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -691,7 +691,7 @@ function editProject() {
   inp.addEventListener('input', () => { inp.removeAttribute('aria-invalid'); errEl.textContent = ''; });
   inp.addEventListener('blur', () => setTimeout(() => { if (!busy) close(); }, 120));
 }
-// Klik na cestu otvorí okno macOS na výber priečinka. Ak nejde otvoriť, cesta sa dá napísať.
+// Clicking the path opens the macOS folder picker. If it cannot open, the path can be typed.
 let picking = false;
 $('path').addEventListener('click', async () => {
   if (picking || !leaveOk()) return;
@@ -716,7 +716,7 @@ async function loadHealth() {
     const r = await fetch('/api/health');
     S.health = await r.json();
     renderHealth();
-  } catch { /* server neodpovedá */ }
+  } catch { /* server does not respond */ }
 }
 function renderHealth() {
   const h = S.health;
@@ -725,7 +725,7 @@ function renderHealth() {
   $('health').innerHTML = pill('claude', h.claude) + pill('codex', h.codex);
 }
 
-// ---------- ikony a výber ----------
+// ---------- icons and selection ----------
 function renderIcons() {
   for (const a of ['cl', 'cx']) {
     const b = $('ic-' + a);
@@ -747,7 +747,7 @@ for (const a of ['cl', 'cx']) {
   });
 }
 
-// ---------- vlákno ----------
+// ---------- thread ----------
 const nearBottom = () => thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
 function toBottom(instant) {
   if (instant) { thread.style.scrollBehavior = 'auto'; thread.scrollTop = thread.scrollHeight; thread.style.scrollBehavior = ''; }
@@ -834,7 +834,7 @@ function build(m) {
   return frag('<div></div>');
 }
 
-// Kopírovanie správy do schránky (ikonka sa ukáže pri prejdení myšou).
+// Copy a message to the clipboard (the icon appears on hover).
 const COPY_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 const DONE_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 async function toClipboard(text) {
@@ -863,8 +863,8 @@ function copyRow(getText) {
   return row;
 }
 
-// „Hotovo“: prehľad zmien, zobrazenie v paneli, komit, push a voľba pamäte agentov.
-const drafts = new Map(); // rozpísaná správa komitu (kľúč = správa; otvorený formulár prežije prekreslenie)
+// Done card: summary of changes, view in the panel, commit, push and agent memory choice.
+const drafts = new Map(); // commit message being typed (key = message; an open form survives a redraw)
 function doneCard(m) {
   const { files, commit, message, target, pending, fresh, undo, undoFiles, undone, open, review, unconfirmed } = m.params;
   const el = frag('<div class="card donecard"></div>');
@@ -872,7 +872,7 @@ function doneCard(m) {
   const memory = pending ? `<label class="fresh"><input type="checkbox"${fresh ? ' checked' : ''}><span>${esc(T().freshLabel)}</span></label>` : '';
   const sum = (k) => (files || []).reduce((n, f) => n + (f[k] || 0), 0);
   const stats = () => head(`<span>${esc(T().nFiles(files.length))} · <span class="add">+${sum('add')}</span>${sum('del') ? ` <span class="del">-${sum('del')}</span>` : ''}</span>`);
-  // Čo je overené a nálezy, ktoré ostali otvorené.
+  // What is verified and the findings that stayed open.
   const report = () => (unconfirmed ? `<p class="note warn">${esc(T().unconfirmed)}</p>` : '') + (review ? `<p class="note">${esc(T().review[review])}</p>` : '') + (open ? `<div class="open"><b>${esc(T().openTitle)}</b>${pointsHtml(open.map((o) => ({ id: o.id, title: o.title, text: [T().openWhy[o.why], o.reason].filter(Boolean).join(' – '), chip: 'sev:' + o.severity })))}</div>` : '');
   const undoBtn = undo ? `<button type="button" data-a="undo">${esc(T().undo)}</button>` : '';
   const showError = (r) => {
@@ -954,7 +954,7 @@ function diffHtml(rows) {
   }).join('\n')}</div>`;
 }
 
-// claude-opus-5-5 → Opus 5.5; ostatné názvy sa ukážu tak, ako ich nástroj hlási.
+// claude-opus-5-5 → Opus 5.5; other names are shown as the tool reports them.
 function modelName(id) {
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2})(?!\d))?/.exec(id || '');
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? '.' + m[3] : ''}` : id || '';
@@ -984,7 +984,7 @@ function updateAgent(el, m) {
     hd.append(stop);
   } else if (!runningNow && stop) stop.remove();
 
-  // aktivita
+  // activity
   const acts = m.acts || [];
   while (log.children.length < acts.length) { const d = document.createElement('div'); d.textContent = acts[log.children.length]; log.append(d); }
   act.dataset.running = runningNow ? '1' : '0';
@@ -1007,7 +1007,7 @@ function updateAgent(el, m) {
   while (txt.children.length > blocks.length) txt.lastElementChild.remove();
   el._blocks = blocks;
 
-  // doplnky: diff, body, chyba, neplatný výsledok
+  // extras: diff, points, error, invalid result
   let h = '';
   if (m.diff && m.diff.length) h += diffHtml(m.diff);
   if (m.data && m.data.items && m.data.items.length) h += pointsHtml(m.data.items);
@@ -1015,7 +1015,7 @@ function updateAgent(el, m) {
   if (m.invalid) h += `<div class="raw">${esc(T().invalidNote)}</div>`;
   if (m.status === 'stopped') h += `<div class="raw">${esc(T().stoppedNote)}</div>`;
   if (runningNow && m.idle) h += `<div class="idle"><span>${esc(T().idleText(m.idle))}</span><button type="button" data-w="wait">${esc(T().wait)}</button><button type="button" data-w="stop">${esc(T().stop)}</button></div>`;
-  // Kontrola bez nálezov môže byť iba prázdny blok; správa nesmie ostať prázdna.
+  // A check without findings may be just an empty block; the message must not stay empty.
   if ((m.role === 'codeReviewer' || m.role === 'rechecking') && m.status === 'done' && !m.invalid && !m.data) h += `<div class="raw">${esc(T().noFindings)}</div>`;
   if (xtra._h !== h) { xtra.innerHTML = h; xtra._h = h; }
 }
@@ -1025,7 +1025,7 @@ function replyHtml(name, placeholder, disabled, value) {
 }
 
 function updateCard(el, m) {
-  // zachovaj rozpísaný text v poliach
+  // keep the text typed into the fields
   const keep = {};
   let focused = null;
   el.querySelectorAll('input').forEach((i) => { keep[i.name] = i.value; if (document.activeElement === i) focused = i.name; });
@@ -1074,7 +1074,7 @@ function updateCard(el, m) {
     const r = await api('/api/decision', { id: m.id, ...body });
     if (r.ok) return;
     lock.forEach((b) => { b.disabled = false; });
-    // Chyba sa musí ukázať, inak tlačidlo vyzerá nefunkčne.
+    // An error must be shown, otherwise the button looks broken.
     const err = document.createElement('div');
     err.className = 'err';
     err.textContent = r.error;
@@ -1101,10 +1101,10 @@ function updateCard(el, m) {
   });
 }
 
-// ---------- história chatov ----------
+// ---------- chat history ----------
 const TRASH_SVG = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M6 4.5v-2h4v2M4 4.5l.7 9h6.6l.7-9M6.6 7v4M9.4 7v4" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const narrow = matchMedia('(max-width: 800px)');
-// Odchod z chatu zastaví pracujúcich agentov – vtedy sa treba opýtať.
+// Leaving a chat stops working agents – ask first.
 const leaveOk = () => !isBusy() || confirm(T().busyConfirm);
 const chatTitle = (c) => c.title || T().untitled;
 
@@ -1123,7 +1123,7 @@ function renderHist() {
   $('histBtn').hidden = !S.chats;
   const list = $('hlist');
   let h = '', group = '';
-  // S.found: chaty, ktoré vyhovujú hľadaniu (null = nehľadá sa).
+  // S.found: chats matching the search (null = not searching).
   for (const c of (S.chats || []).filter((x) => !S.found || S.found.has(x.id))) {
     const t = chatTime(c.updated), on = c.id === S.chat;
     if (t.group !== group) { group = t.group; h += `<div class="grp">${esc(T()[group])}</div>`; }
@@ -1143,7 +1143,7 @@ async function searchChats() {
 }
 const searchSoon = () => { clearTimeout(searchTimer); searchTimer = setTimeout(searchChats, 200); };
 $('hq').addEventListener('input', searchSoon);
-// Esc najprv zmaže hľadaný text, až potom zatvorí panel.
+// Esc first clears the search text, only then closes the panel.
 $('hq').addEventListener('keydown', (e) => { if (e.key === 'Escape' && $('hq').value) { e.preventDefault(); e.stopPropagation(); $('hq').value = ''; searchChats(); } });
 function showHist(open) {
   $('hist').hidden = !open;
@@ -1151,7 +1151,7 @@ function showHist(open) {
   $('histBtn').setAttribute('aria-expanded', String(open));
   if (open) renderHist();
 }
-// Otvorenie panelu sa na širokej obrazovke pamätá.
+// An open panel is remembered on a wide screen.
 function toggleHist(open) {
   showHist(open);
   if (!narrow.matches) { try { localStorage.setItem('duo.hist', open ? '1' : '0'); } catch {} }
@@ -1179,7 +1179,7 @@ $('hlist').addEventListener('click', async (e) => {
   ta.focus({ preventScroll: true });
 });
 
-// ---------- panel Projekt: strom súborov a zmeny ----------
+// ---------- Project panel: file tree and changes ----------
 const F = { project: null, data: null, error: '', dirs: new Map(), open: new Map(), sel: null, picked: false, diff: null, seq: 0, timer: 0 };
 const filesNarrow = matchMedia('(max-width: 1100px)');
 const filesOpen = () => !$('files').hidden;
@@ -1194,7 +1194,7 @@ async function getJson(url) {
 function resetFiles() {
   if (F.project !== S.project) Object.assign(F, { project: S.project, data: null, error: '', dirs: new Map(), open: new Map(), sel: null, picked: false, diff: null });
 }
-// Otvorí panel s vybraným zmeneným súborom.
+// Opens the panel with the selected changed file.
 function showChange(path) {
   resetFiles();
   Object.assign(F, { sel: path, picked: true, diff: null });
@@ -1210,7 +1210,7 @@ async function loadFiles() {
   F.error = data.error || '';
   F.data = data.error ? null : data;
   if (F.data && !F.data.git) {
-    // Mimo gitu sa obsah priečinkov načíta až po otvorení.
+    // Outside git, folder content is loaded only after opening.
     for (const [dir, open] of F.open) {
       if (!open) continue;
       const sub = await getJson('/api/files?dir=' + encodeURIComponent(dir));
@@ -1219,12 +1219,12 @@ async function loadFiles() {
     }
   }
   const changed = (F.data && F.data.files.filter((f) => f.status)) || [];
-  // Bez vlastného výberu sa ukáže prvá zmena.
+  // Without an own selection, the first change is shown.
   if (!F.picked || !F.data || !F.data.files.some((f) => f.path === F.sel)) { F.picked = false; F.sel = changed.length ? changed[0].path : null; }
   renderFiles();
   await loadDiff(seq);
 }
-// Po skončení agenta (alebo viacerých naraz) stačí jedno obnovenie.
+// One refresh is enough after an agent (or several at once) finishes.
 function refreshFiles() { clearTimeout(F.timer); F.timer = setTimeout(loadFiles, 250); }
 
 async function loadDiff(seq = F.seq) {
@@ -1347,16 +1347,16 @@ $('tree').addEventListener('click', async (e) => {
     if (open && !F.data.git) { const sub = await getJson('/api/files?dir=' + encodeURIComponent(dir)); F.dirs.set(dir, sub.files || []); }
   } else { F.sel = file; F.picked = true; F.diff = null; }
   renderFiles();
-  // Pri ovládaní klávesnicou vráti po prekreslení fokus na rovnaký riadok.
+  // With keyboard control, return focus to the same row after a redraw.
   const again = !e.detail && [...$('tree').querySelectorAll('.tr')].find((x) => x.dataset.dir === dir && x.dataset.file === file);
   if (again) again.focus({ preventScroll: true });
   if (file !== undefined) await loadDiff();
 });
 
-// ---------- pole na písanie ----------
+// ---------- message input ----------
 function grow() { ta.style.height = 'auto'; ta.style.height = Math.max(36, Math.min(ta.scrollHeight, 120)) + 'px'; sendBtn.disabled = !ta.value.trim() && !S.att.length; }
 
-// Obrázky vložené cez Cmd+V: nahrajú sa na server a nad textom sa ukáže náhľad.
+// Images pasted with Cmd+V: uploaded to the server, a preview appears above the text.
 const X_SVG = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 function renderAtt() {
   const box = $('att');
@@ -1373,18 +1373,18 @@ function renderAtt() {
   }
 }
 const readAsDataURL = (file) => new Promise((resolve, reject) => { const r = new FileReader(); r.onload = () => resolve(r.result); r.onerror = reject; r.readAsDataURL(file); });
-// Chyba odoslania alebo obrázka sa ukáže nad poľom na písanie.
+// A failed send or image is shown above the input.
 function compError(text) {
   const box = $('compErr');
   box.textContent = text || '';
   box.hidden = !text;
 }
-// uploads: rozbehnuté nahrávanie; odoslanie naň počká, aby obrázok v správe nechýbal.
+// uploads: running upload; sending waits for it so the image is not missing from the message.
 let uploads = Promise.resolve(), uploadFailed = 0;
 ta.addEventListener('paste', (e) => {
   const files = [...(e.clipboardData ? e.clipboardData.items : [])].filter((it) => it.kind === 'file' && it.type.startsWith('image/')).map((it) => it.getAsFile()).filter(Boolean);
   if (!files.length) return;
-  // Ak je v schránke aj text, vloží sa bežným spôsobom.
+  // If the clipboard also has text, it is pasted the usual way.
   if (!e.clipboardData.getData('text/plain')) e.preventDefault();
   compError('');
   uploads = uploads.then(async () => {
@@ -1408,12 +1408,12 @@ async function send() {
   sending = true;
   const failed = uploadFailed;
   try { await uploads; } finally { sending = false; }
-  // Obrázok sa nenahral: správa ostane v poli, nech sa neodošle bez neho.
+  // The image was not uploaded: keep the message in the input so it is not sent without it.
   if (failed !== uploadFailed) return;
   const text = ta.value.trim();
   const images = S.att.slice();
   if (!text && !images.length) return;
-  // Povolenie na upozornenia sa v prehliadači dá vyžiadať iba po akcii používateľa.
+  // A browser allows asking for notification permission only after a user action.
   if (!appNotify() && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
   ta.value = '';
   S.att = [];
@@ -1425,8 +1425,8 @@ async function send() {
   ta.focus({ preventScroll: true });
 }
 
-// ---------- upozornenia ----------
-// DUO.app pošle upozornenie cez macOS, v prehliadači sa použijú upozornenia prehliadača.
+// ---------- notifications ----------
+// DUO.app sends a notification through macOS; a browser uses browser notifications.
 const appNotify = () => window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.notify;
 let wasBusy = false, idleTimer = 0;
 function attention() {
@@ -1450,14 +1450,14 @@ function notify(title) {
   const n = new Notification(title, { body, icon: '/logo.svg' });
   n.onclick = () => { window.focus(); n.close(); };
 }
-// Upozorní až keď agenti naozaj skončili, nie medzi krokmi postupu.
+// Notify only when the agents have really finished, not between workflow steps.
 function watchBusy() {
   clearTimeout(idleTimer);
   if (isBusy()) { wasBusy = true; return; }
   if (wasBusy) idleTimer = setTimeout(() => { wasBusy = false; notify(attention()); }, 1500);
 }
 
-// ---------- živé udalosti ----------
+// ---------- live events ----------
 function connect() {
   const es = new EventSource('/api/events');
   es.onmessage = (e) => {
@@ -1481,7 +1481,7 @@ function connect() {
   };
 }
 
-// ---------- svetlý / tmavý režim ----------
+// ---------- light / dark mode ----------
 const MOON = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.6 5.6 0 0 1 6.4 2.5a5.6 5.6 0 1 0 7.1 7.1Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>';
 const SUN = '<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M3.4 12.6l1.1-1.1M11.5 4.5l1.1-1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 function renderTheme() {
@@ -1499,14 +1499,14 @@ $('thm').addEventListener('click', () => {
 });
 
 $('new').addEventListener('click', async () => {
-  // Starší server by pri novom chate históriu zmazal.
+  // An older server would delete the history on a new chat.
   if (!S.chats) { alert(T().restart); return; }
   if (S.msgs.size && !leaveOk()) return;
   await api('/api/new');
   ta.focus({ preventScroll: true });
 });
 
-// Statické texty rozhrania v zvolenom jazyku.
+// Static interface texts in the chosen language.
 function applyStatic() {
   const t = T();
   document.documentElement.lang = LANG;
@@ -1533,7 +1533,7 @@ function applyStatic() {
   sendBtn.setAttribute('aria-label', t.send);
   renderTheme();
 }
-// Prepnutie jazyka: prekreslí rozhranie aj staršie správy (texty sa skladajú z kľúčov).
+// Language switch: redraws the interface and older messages (texts are built from keys).
 function relabel() {
   applyStatic();
   renderProject();

@@ -1,6 +1,6 @@
 'use strict';
-// Snímky obrazovky pre README v zvolenom jazyku (náhradné CLI, dočasné priečinky).
-// Spustenie: node test/shots.js sk|en [priečinok]
+// README screenshots in the chosen language (stand-in CLIs, temporary folders).
+// Run: node test/shots.js sk|en [folder]
 
 const http = require('http');
 const fs = require('fs');
@@ -15,8 +15,8 @@ const PORT = 4597;
 const CDP_PORT = 9341;
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-shots-'));
-// Dočasný priečinok sa po skončení vždy zmaže (aj pri chybe).
-process.on('exit', () => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ostane v dočasných súboroch */ } });
+// The temporary folder is always removed at the end (also on error).
+process.on('exit', () => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* stays in the temporary files */ } });
 const PROJ = path.join(TMP, ...(LANG === 'en' ? ['projects', 'invoices-app'] : ['projekty', 'faktury-app']));
 const CTRL = path.join(TMP, 'ctrl.json');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -81,13 +81,13 @@ async function shot(cdp, name, { width, height, dark }) {
     env: { ...process.env, HOME: TMP, DUO_HOME: path.join(TMP, 'home'), DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_CTRL: CTRL, CODEX_HOME: path.join(TMP, 'codex') },
     stdio: ['ignore', 'pipe', 'ignore'],
   });
-  await new Promise((resolve, reject) => { let o = ''; server.stdout.on('data', (d) => { o += d; if (/už beží/.test(o)) reject(new Error('port ' + PORT + ' je obsadený')); else if (/beží na/.test(o)) resolve(); }); });
+  await new Promise((resolve, reject) => { let o = ''; server.stdout.on('data', (d) => { o += d; if (/already running/.test(o)) reject(new Error('port ' + PORT + ' is in use')); else if (/running at/.test(o)) resolve(); }); });
   const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${path.join(TMP, 'chrome')}`, '--disable-component-update', '--disable-background-networking', '--disable-features=OptimizationGuideModelDownloading,OptimizationHints,OptimizationTargetPrediction', '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
   try {
     await req('POST', '/api/project', { path: PROJ });
     await req('POST', '/api/lang', { lang: LANG });
     let pages;
-    for (let i = 0; i < 50; i++) { try { pages = await getJSON(`http://127.0.0.1:${CDP_PORT}/json/list`); if (pages.some((p) => p.type === 'page')) break; } catch { /* čakaj */ } await sleep(200); }
+    for (let i = 0; i < 50; i++) { try { pages = await getJSON(`http://127.0.0.1:${CDP_PORT}/json/list`); if (pages.some((p) => p.type === 'page')) break; } catch { /* wait */ } await sleep(200); }
     const cdp = new CDP(pages.find((p) => p.type === 'page').webSocketDebuggerUrl);
     await cdp.ready;
     await cdp.send('Page.enable');
