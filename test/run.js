@@ -12,6 +12,8 @@ const ROOT = path.join(__dirname, '..');
 // Testy bežia na inom porte ako aplikácia, aby sa nikdy nepripojili k bežiacemu DUO.
 const PORT = Number(process.env.DUO_TEST_PORT) || 4599;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-test-'));
+// Dočasný priečinok sa po skončení vždy zmaže (aj pri chybe).
+process.on('exit', () => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ostane v dočasných súboroch */ } });
 const HOME_DIR = path.join(TMP, 'duo-home');
 const PROJ = path.join(TMP, 'projekt');
 const LOG = path.join(TMP, 'calls.jsonl');
@@ -880,6 +882,59 @@ async function setProject() {
     assert(calls().filter((c) => c.tool === 'claude' && !c.write).pop().args.some((a) => a.startsWith('--allowedTools=') && a.includes('git ls-files')), 'claude smie git ls-files');
   });
 
+  await test('Hotovo: komit iba súborov postupu, staršie a cudzie zmeny ostanú', async () => {
+    ctrl({ scenario: 'agree', touch: ['uloha.js', 'nový súbor.js'] });
+    await post('/api/new');
+    const proj = path.join(TMP, 'komit');
+    fs.mkdirSync(proj, { recursive: true });
+    const git = (...a) => execFileSync('git', a, { cwd: proj }).toString();
+    const w = (f, t) => fs.writeFileSync(path.join(proj, f), t);
+    git('init', '-q'); git('config', 'user.name', 't'); git('config', 'user.email', 't@t'); git('config', 'commit.gpgsign', 'false');
+    w('uloha.js', 'a\n'); w('cudzi.txt', 'a\n'); w('pripraveny.txt', 'a\n'); git('add', '.'); git('commit', '-qm', 'init');
+    w('uloha.js', 'moja staršia zmena\n'); w('cudzi.txt', 'cudzia\n'); w('pripraveny.txt', 'v indexe\n'); git('add', 'pripraveny.txt');
+    eq((await post('/api/project', { path: proj })).status, 200, 'projekt');
+    await msg('Uprav úlohu.\nDruhý riadok.', ['cl']);
+    let s = await waitFor(done(1), 8000, 'návrh');
+    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
+    s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'hotovo');
+    const d = s.messages.filter((m) => m.key === 'done').pop();
+    eq([d.params.files.map((f) => `${f.path}:${f.pre}`).sort(), d.params.message], [['nový súbor.js:false', 'uloha.js:true'], 'Uprav úlohu'], 'súhrn');
+    eq((await post('/api/commit', { id: d.id, message: '  ' })).status, 409, 'bez správy');
+    eq((await post('/api/commit', { id: 'm0', message: 'x' })).status, 409, 'neplatná správa');
+    // Zlyhaný komit nič nenechá napoly.
+    fs.writeFileSync(path.join(proj, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho HOOK-ZLYHAL >&2\nexit 1\n', { mode: 0o755 });
+    const bad = await post('/api/commit', { id: d.id, message: 'x' });
+    eq([bad.status, bad.json.error, bad.json.detail.includes('HOOK-ZLYHAL')], [409, 'commitFail', true], 'chyba z gitu');
+    assert(git('status', '--porcelain').includes('??'), 'nový súbor ostal nepridaný');
+    fs.rmSync(path.join(proj, '.git', 'hooks', 'pre-commit'));
+    const ok = await post('/api/commit', { id: d.id, message: 'Moja správa' });
+    eq(ok.status, 200, 'komit: ' + ok.text);
+    eq(git('log', '-1', '--format=%s').trim(), 'Moja správa', 'správa komitu');
+    eq(git('-c', 'core.quotePath=false', 'show', '--name-only', '--format=', 'HEAD').trim().split('\n').sort(), ['nový súbor.js', 'uloha.js'], 'iba súbory postupu');
+    eq(git('status', '--porcelain').split('\n').filter(Boolean).sort(), [' M cudzi.txt', 'M  pripraveny.txt'], 'cudzie zmeny aj index ostali');
+    eq((await state()).messages.find((m) => m.id === d.id).params.commit.sha, ok.json.sha, 'karta si pamätá komit');
+    eq((await post('/api/commit', { id: d.id, message: 'znova' })).status, 409, 'druhýkrát nie');
+    // Kontrola vyžiadaná až po komite pozerá na komit, nie na prázdny diff.
+    eq((await decide({ id: lastCard(await state(), 'offer').id, value: 'check' })).status, 200, 'kontrola po komite');
+    s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'kontrola');
+    const cr = calls().filter((c) => c.role === 'codereview').pop().prompt;
+    assert(cr.includes('git show ' + ok.json.sha) && cr.includes('- uloha.js'), 'výzva na kontrolu komitu: ' + cr);
+    ctrl({ scenario: 'agree' });
+  });
+
+  await test('Hotovo bez gitu je obyčajné hlásenie', async () => {
+    ctrl({ scenario: 'agree' });
+    await post('/api/new');
+    const plain = path.join(TMP, 'bezkomitu');
+    fs.mkdirSync(plain, { recursive: true });
+    eq((await post('/api/project', { path: plain })).status, 200, 'projekt');
+    await msg('Úloha.', ['cl']);
+    let s = await waitFor(done(1), 8000, 'návrh');
+    await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
+    s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'hotovo');
+    eq(s.messages.filter((m) => m.key === 'done').pop().params, {}, 'bez súborov');
+  });
+
   await test('Chýbajúce CLI → chyba v chate', async () => {
     await stopServer(server);
     const fakeHome = path.join(TMP, 'home');
@@ -896,7 +951,6 @@ async function setProject() {
   await stopServer(server);
   const ok = results.filter((r) => r[0]).length;
   console.log(`\n${ok} z ${results.length} testov prešlo.`);
-  if (ok === results.length) fs.rmSync(TMP, { recursive: true, force: true });
   process.exit(ok === results.length ? 0 : 1);
 })().catch(async (e) => {
   console.error(e);

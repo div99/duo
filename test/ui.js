@@ -15,6 +15,8 @@ const PORT = Number(process.env.DUO_TEST_PORT) || 4599;
 const CDP_PORT = 9339;
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-ui-'));
+// Dočasný priečinok sa po skončení vždy zmaže (aj pri chybe).
+process.on('exit', () => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ostane v dočasných súboroch */ } });
 const OUT = path.resolve(process.argv[2] || path.join(TMP, 'shots'));
 const PROJ = path.join(TMP, 'projekty', 'faktury-app');
 const CTRL = path.join(TMP, 'ctrl.json');
@@ -100,7 +102,7 @@ async function shot(cdp, name, { width, height, dark }) {
   if (!started) { console.error('Port ' + PORT + ' je obsadený – test sa nespustí.'); process.exit(1); }
   await req('POST', '/api/project', { path: PROJ });
 
-  const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${path.join(TMP, 'chrome')}`, '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
+  const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${path.join(TMP, 'chrome')}`, '--disable-component-update', '--disable-background-networking', '--disable-features=OptimizationGuideModelDownloading,OptimizationHints,OptimizationTargetPrediction', '--no-first-run', '--no-default-browser-check', '--disable-gpu', 'about:blank'], { stdio: 'ignore' });
   let pages;
   for (let i = 0; i < 50; i++) { try { pages = await getJSON(`http://127.0.0.1:${CDP_PORT}/json/list`); if (pages.some((p) => p.type === 'page')) break; } catch { /* čakaj */ } await sleep(200); }
   const cdp = new CDP(pages.find((p) => p.type === 'page').webSocketDebuggerUrl);
@@ -119,6 +121,9 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     check(await cdp.eval(`document.documentElement.dataset.theme === 'light' && getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'`), 'predvolený svetlý režim aj pri tmavom systéme');
     check(await cdp.eval(`(() => { const c = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; }; const a = [c(document.getElementById('ic-cl')), c(document.getElementById('ta')), c(document.getElementById('send'))]; return Math.max(...a) - Math.min(...a) < 1.5; })()`), 'pole na písanie: ikony, text a tlačidlo na jednej osi');
+    // Riadok textu (nie iba pole) musí byť v strede medzi ikonami.
+    const line = await cdp.eval(`(() => { const t = document.getElementById('ta'), s = getComputedStyle(t), r = t.getBoundingClientRect(), i = document.getElementById('ic-cl').getBoundingClientRect(); return { font: s.fontSize + '/' + s.lineHeight, off: r.top + parseFloat(s.paddingTop) + parseFloat(s.lineHeight) / 2 - (i.top + i.height / 2) }; })()`);
+    check(line.font === '16px/24px' && Math.abs(line.off) < 1.5, 'pole na písanie: riadok textu v strede', JSON.stringify(line));
     check(await cdp.eval(`(() => { const r = document.getElementById('steps').getBoundingClientRect(); const t = document.querySelector('.top').getBoundingClientRect(); return t.top === 0 && t.height > 30 && document.scrollingElement.scrollTop === 0; })()`), 'horný panel je viditeľný');
     await cdp.eval(`document.getElementById('thm').click()`);
     check(await cdp.eval(`document.documentElement.dataset.theme === 'dark' && localStorage.getItem('duo.theme') === 'dark'`), 'prepínač zapne tmavý režim a zapamätá ho');
@@ -193,7 +198,7 @@ async function shot(cdp, name, { width, height, dark }) {
     await waitFor((s) => s.wf.done && idle(s));
     await sleep(300);
     check(await cdp.eval(`[...document.querySelectorAll('.st')].every(s => s.className === 'st done')`), 'po dokončení sú všetky fázy hotové');
-    check(await cdp.eval(`[...document.querySelectorAll('.sys')].pop().textContent === 'Hotovo'`), 'pill Hotovo');
+    check(await cdp.eval(`[...document.querySelectorAll('.donecard .dh b')].pop()?.textContent === 'Hotovo'`), 'na konci Hotovo');
     check(await cdp.eval(`!document.getElementById('col').textContent.includes('duo') && !document.getElementById('col').textContent.includes('"verdict"')`), 'blok duo sa nezobrazuje');
     check(await cdp.eval(`!!document.querySelector('.txt table') && document.querySelector('.txt table td:last-child').textContent === '<b>x</b>'`), 'Markdown tabuľka a escapované HTML');
     check(await cdp.eval(`document.querySelector('.diff')?.textContent.includes('impl.txt')`), 'súhrn zmien');
@@ -262,7 +267,7 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
     await cdp.eval(`document.querySelector('#lang button[data-l="en"]').click()`);
     await sleep(500);
-    const en = await cdp.eval(`({ lang: document.documentElement.lang, ph: document.getElementById('ta').placeholder, proj: document.getElementById('projLbl').textContent, steps: [...document.querySelectorAll('.st')].map(s => s.textContent).join(','), sys: [...document.querySelectorAll('.sys')].map(s => s.textContent), roles: [...document.querySelectorAll('.role')].map(r => r.textContent).filter(Boolean), pressed: document.querySelector('#lang button[data-l="en"]').getAttribute('aria-pressed') })`);
+    const en = await cdp.eval(`({ lang: document.documentElement.lang, ph: document.getElementById('ta').placeholder, proj: document.getElementById('projLbl').textContent, steps: [...document.querySelectorAll('.st')].map(s => s.textContent).join(','), sys: [...document.querySelectorAll('.sys, .donecard .dh b')].map(s => s.textContent), roles: [...document.querySelectorAll('.role')].map(r => r.textContent).filter(Boolean), pressed: document.querySelector('#lang button[data-l="en"]').getAttribute('aria-pressed') })`);
     check(en.lang === 'en' && en.ph === 'Write a message…' && en.proj === 'Project' && en.pressed === 'true', 'EN: statické texty', JSON.stringify([en.lang, en.ph, en.proj]));
     check(en.steps === 'Proposal,Review,Discussion,Implementation,Code review,Fixes', 'EN: fázy', en.steps);
     check(en.sys.includes('Done') && en.sys.includes('Codex is reviewing Claude\'s proposal') && en.roles.includes('Author') && en.roles.includes('Reviewer'), 'EN: staršie správy v angličtine', en.sys.slice(0, 3).join(' | '));
@@ -274,7 +279,7 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
     await cdp.eval(`document.querySelector('#lang button[data-l="sk"]').click()`);
     await sleep(500);
-    check(await cdp.eval(`document.getElementById('ta').placeholder === 'Napíš správu…' && [...document.querySelectorAll('.sys')].some(s => s.textContent === 'Hotovo')`), 'SK: späť v slovenčine');
+    check(await cdp.eval(`document.getElementById('ta').placeholder === 'Napíš správu…' && [...document.querySelectorAll('.donecard .dh b')].some(s => s.textContent === 'Hotovo')`), 'SK: späť v slovenčine');
 
     // Tlačidlo Terminálu vedľa cesty k projektu.
     for (const [width, l] of [[1280, 'sk'], [1280, 'en'], [1200, 'sk'], [1200, 'en']]) {
@@ -402,9 +407,30 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.eval(`document.querySelector('.imbtn').click()`);
     await waitFor((s) => idle(s) && s.messages.some((m) => m.ctype === 'offer'));
     await sleep(500);
-    const direct = await cdp.eval(`({ offer: document.querySelector('.offer button')?.textContent.trim(), steps: [...document.querySelectorAll('.st')].map(s => s.textContent).join(','), cards: document.querySelectorAll('.card').length, buttons: document.querySelectorAll('.next').length })`);
+    const direct = await cdp.eval(`({ offer: document.querySelector('.offer button')?.textContent.trim(), steps: [...document.querySelectorAll('.st')].map(s => s.textContent).join(','), cards: document.querySelectorAll('.card:not(.donecard)').length, buttons: document.querySelectorAll('.next').length })`);
     check(/^Skontrolovať (Codexom|Claudom)$/.test(direct.offer) && direct.steps === 'Návrh,Implementácia' && direct.cards === 0 && direct.buttons === 0, 'implementovať bez posúdenia, ponuka kontroly', JSON.stringify(direct));
     await shot(cdp, '14-ponuka-kontroly', { width: 1280, height: 900 });
+    // Karta „Hotovo“: zmeny a komit.
+    execFileSync('git', ['config', 'user.name', 't'], { cwd: PROJ });
+    execFileSync('git', ['config', 'user.email', 't@t'], { cwd: PROJ });
+    execFileSync('git', ['config', 'commit.gpgsign', 'false'], { cwd: PROJ });
+    const dc = await cdp.eval(`(() => { const c = [...document.querySelectorAll('.donecard')].pop(); return c ? { head: c.querySelector('.dh').textContent, btns: [...c.querySelectorAll('button')].map(b => b.textContent).join('|') } : null; })()`);
+    check(dc && /^Hotovo\d+ súbor/.test(dc.head) && dc.btns === 'Zobraziť zmeny|Komitnúť…', 'Hotovo: karta so zmenami', JSON.stringify(dc));
+    await shot(cdp, '15-hotovo', { width: 1280, height: 900 });
+    await cdp.eval(`[...document.querySelectorAll('.donecard')].pop().querySelector('[data-a="show"]').click()`);
+    await sleep(900);
+    check(await cdp.eval(`!document.getElementById('files').hidden && !!document.querySelector('.tr.on') && document.querySelectorAll('.dl').length > 0`), 'Zobraziť zmeny otvorí panel s diffom');
+    await cdp.eval(`document.getElementById('filesClose').click()`);
+    await cdp.eval(`[...document.querySelectorAll('.donecard')].pop().querySelector('[data-a="open"]').click()`);
+    await sleep(300);
+    const form = await cdp.eval(`(() => { const c = [...document.querySelectorAll('.donecard')].pop(); return { msg: c.querySelector('input').value, files: c.querySelectorAll('.flist > div').length, btns: [...c.querySelectorAll('button')].map(b => b.textContent).join('|') }; })()`);
+    check(form.msg === 'Priama úloha' && form.files > 0 && form.btns === 'Komitnúť|Zrušiť', 'komit: zoznam súborov a predvyplnená správa', JSON.stringify(form));
+    await shot(cdp, '15-komit', { width: 1280, height: 900 });
+    await cdp.eval(`[...document.querySelectorAll('.donecard')].pop().querySelector('[data-a="commit"]').click()`);
+    await sleep(1200);
+    const after = await cdp.eval(`[...document.querySelectorAll('.donecard')].pop().textContent`);
+    check(/Komitnuté [0-9a-f]{7}/.test(after) && execFileSync('git', ['log', '-1', '--format=%s'], { cwd: PROJ }).toString().trim() === 'Priama úloha', 'komit sa vytvoril', after);
+
     await cdp.eval(`document.querySelector('.offer button').click()`);
     await waitFor((s) => idle(s) && s.messages.some((m) => m.role === 'codeReviewer'));
     await sleep(500);
@@ -423,10 +449,10 @@ async function shot(cdp, name, { width, height, dark }) {
 
     check(cdp.problems.length === 0, 'žiadne chyby v konzole', cdp.problems.join(' | '));
   } finally {
-    chrome.kill();
+    await new Promise((r) => { if (chrome.exitCode !== null) return r(); chrome.once('exit', r); chrome.kill(); });
     server.kill();
   }
   const ok = results.filter(Boolean).length;
-  console.log(`\n${ok} z ${results.length} kontrol prešlo. Snímky: ${OUT}`);
+  console.log(`\n${ok} z ${results.length} kontrol prešlo.${process.argv[2] ? ' Snímky: ' + OUT : ''}`);
   process.exit(ok === results.length ? 0 : 1);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -15,6 +15,8 @@ const PORT = 4597;
 const CDP_PORT = 9341;
 const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-shots-'));
+// Dočasný priečinok sa po skončení vždy zmaže (aj pri chybe).
+process.on('exit', () => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* ostane v dočasných súboroch */ } });
 const PROJ = path.join(TMP, ...(LANG === 'en' ? ['projects', 'invoices-app'] : ['projekty', 'faktury-app']));
 const CTRL = path.join(TMP, 'ctrl.json');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -80,7 +82,7 @@ async function shot(cdp, name, { width, height, dark }) {
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   await new Promise((resolve, reject) => { let o = ''; server.stdout.on('data', (d) => { o += d; if (/už beží/.test(o)) reject(new Error('port ' + PORT + ' je obsadený')); else if (/beží na/.test(o)) resolve(); }); });
-  const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${path.join(TMP, 'chrome')}`, '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
+  const chrome = spawn(CHROME, ['--headless=new', `--remote-debugging-port=${CDP_PORT}`, `--user-data-dir=${path.join(TMP, 'chrome')}`, '--disable-component-update', '--disable-background-networking', '--disable-features=OptimizationGuideModelDownloading,OptimizationHints,OptimizationTargetPrediction', '--no-first-run', '--hide-scrollbars', 'about:blank'], { stdio: 'ignore' });
   try {
     await req('POST', '/api/project', { path: PROJ });
     await req('POST', '/api/lang', { lang: LANG });
@@ -115,7 +117,7 @@ async function shot(cdp, name, { width, height, dark }) {
     await sleep(400);
     await shot(cdp, `${LANG}-done-mobile-light`, { width: 390, height: 844 });
   } finally {
-    chrome.kill();
+    await new Promise((r) => { if (chrome.exitCode !== null) return r(); chrome.once('exit', r); chrome.kill(); });
     server.kill();
   }
 })().catch((e) => { console.error(e); process.exit(1); });

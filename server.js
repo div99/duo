@@ -381,6 +381,13 @@ function resultBlock(w, en) {
 }
 // w.changed: súbory zmenené implementujúcim, [] ak sa nezistila zmena, null mimo gitu.
 function changesBlock(w, en) {
+  // Po komite je git diff prázdny, kontroluje sa samotný komit.
+  if (w.commit) {
+    const list = w.commit.files.map((f) => `- ${f}`).join('\n');
+    return en
+      ? `The changes are already committed in ${w.commit.sha}. Files:\n${list}\nCheck them with git show ${w.commit.sha}. The commit may also contain older changes of the user – review only what belongs to the request.`
+      : `Zmeny sú už komitnuté v ${w.commit.sha}. Súbory:\n${list}\nSkontroluj ich cez git show ${w.commit.sha}. Komit môže obsahovať aj staršie zmeny používateľa – posúď iba to, čo patrí k zadaniu.`;
+  }
   if (!w.changed) return en ? 'Check the files that the proposal concerns.' : 'Skontroluj súbory, ktorých sa návrh týka.';
   if (!w.changed.length) return en ? 'Run git status and git diff in the project folder and check the changes.' : 'Spusti v priečinku projektu príkazy git status a git diff a skontroluj zmeny.';
   const note = (f) => {
@@ -390,7 +397,7 @@ function changesBlock(w, en) {
     if (f.pre) n.push(en ? 'had uncommitted changes before' : 'mal nekomitnuté zmeny už predtým');
     return n.length ? ` (${n.join(', ')})` : '';
   };
-  const list = w.changed.map((f) => `- ${f.path}${note(f)}`).join('\n');
+  const list = w.changed.slice(0, 60).map((f) => `- ${f.path}${note(f)}`).join('\n');
   return en
     ? `The implementer changed these files:\n${list}\nCheck only these changes: use git diff -- <file> and read new files in full. Do not review other uncommitted changes in the project.`
     : `Implementujúci zmenil tieto súbory:\n${list}\nSkontroluj iba tieto zmeny: použi git diff -- <súbor> a nové súbory prečítaj celé. Ostatné nekomitnuté zmeny v projekte neposudzuj.`;
@@ -1099,7 +1106,12 @@ function changedFiles(before, after) {
     if (!b || b.hash !== s.hash) rows.push({ path: p, isNew: s.isNew, pre: !!b });
   }
   for (const p of Object.keys(was)) if (!after[p]) rows.push({ path: p, removed: true, pre: true });
-  return rows.slice(0, 60);
+  return rows;
+}
+// Súbory zmenené počas celého postupu. pre: mali nekomitnuté zmeny ešte pred prvým zásahom.
+function trackFiles(w, rows) {
+  const files = (w.files ||= []);
+  for (const r of rows) if (!files.some((f) => f.path === r.path)) files.push({ path: r.path, pre: !!r.pre });
 }
 function changeSummary(before, after) {
   if (!after) return null;
@@ -1122,6 +1134,7 @@ async function implement(w, I, tok) {
   const after = await gitSnapshot();
   const diff = before && changeSummary(before, after);
   w.changed = before && after ? changedFiles(before, after) : null;
+  if (w.changed) trackFiles(w, w.changed);
   if (diff) { res.msg.diff = diff; upd(res.msg); }
   if (!alive(tok, w, res)) return;
   // V gite je jasné, že sa nič nezmenilo: kontrola by nemala čo kontrolovať.
@@ -1131,8 +1144,9 @@ async function implement(w, I, tok) {
 }
 
 // Po priamej implementácii je hotovo; kontrolu kódu si používateľ vyžiada tlačidlom.
-function offerCheck(w) {
-  finishWf(w);
+async function offerCheck(w) {
+  await finishWf(w);
+  if (state.wf !== w) return;
   const card = push({ kind: 'card', ctype: 'offer', agent: other(w.implementer), picked: null });
   w.offer = card.id;
   save();
@@ -1198,16 +1212,61 @@ async function fixStep(w, tok) {
   const before = await gitSnapshot();
   if (!alive(tok, w)) return;
   const res = await runAgent(w.implementer, 'fixing', P().fix({ w }), { write: true, auto: true });
-  const diff = changeSummary(before, await gitSnapshot());
+  const after = await gitSnapshot();
+  const diff = before && changeSummary(before, after);
+  if (before && after) trackFiles(w, changedFiles(before, after));
   if (diff) { res.msg.diff = diff; upd(res.msg); }
   if (!alive(tok, w, res)) return;
-  finishWf(w);
+  await finishWf(w);
 }
 
-function finishWf(w) {
+// Predvolená správa komitu: prvý riadok zadania.
+function commitMessage(w) {
+  const line = str((w.task && w.task[0]) || '').split('\n')[0].replace(/\s+/g, ' ').replace(/[.\s]+$/, '');
+  return line.length > 72 ? line.slice(0, 71).replace(/\s+\S*$/, '') + '…' : line;
+}
+// Hotovo: ak ostali nekomitnuté zmeny, správa nesie ich zoznam (rozhranie ponúkne komit).
+async function finishWf(w) {
   w.waiting = null;
+  const snap = w.files && w.files.length ? await gitSnapshot() : null;
+  if (state.wf !== w) return;
+  const files = snap ? w.files.filter((f) => snap[f.path]).map((f) => ({ path: f.path, pre: f.pre, add: snap[f.path].add, del: snap[f.path].del })) : [];
+  // Staršie „Hotovo“ toho istého postupu už neponúka akcie.
+  const old = w.doneId && findMsg(w.doneId);
+  if (old && !old.params.commit) { old.params = {}; upd(old); }
   setStep(w, 'done');
-  sys('done');
+  w.doneId = sys('done', files.length ? { files, message: commitMessage(w) } : {}).id;
+}
+
+// Komit iba súborov zo správy „Hotovo“. Nič neposiela na server (push nerobí).
+function gitWrite(args) {
+  return new Promise((r) => execFile('git', ['--literal-pathspecs', ...args], { cwd: state.project, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 8e6, timeout: 60000 }, (e, out, err) => r({ ok: !e, out: String(out), err: str(err) || str(out) || (e && e.message) })));
+}
+let committing = false;
+async function commitDone(id, message) {
+  const m = findMsg(String(id || ''));
+  if (!m || m.kind !== 'sys' || m.key !== 'done' || !m.params.files || m.params.commit) return { error: 'nothingToCommit' };
+  const text = str(message).slice(0, 5000);
+  if (!text) return { error: 'commitNoMessage' };
+  if (committing || AGENTS.some((a) => running[a])) return { error: 'commitBusy' };
+  committing = true;
+  try {
+    const snap = await gitSnapshot();
+    const files = snap ? m.params.files.map((f) => f.path).filter((p) => snap[p]) : [];
+    if (!files.length) return { error: 'nothingToCommit' };
+    const untracked = zList((await gitWrite(['ls-files', '-z', '--others', '--exclude-standard', '--', ...files])).out);
+    let r = await gitWrite(['add', '-A', '--', ...files]);
+    if (r.ok) r = await gitWrite(['commit', '-m', text, '--', ...files]);
+    if (!r.ok) {
+      if (untracked.length) await gitWrite(['reset', '-q', '--', ...untracked]);
+      return { error: 'commitFail', detail: r.err.slice(-1500) };
+    }
+    const sha = (await gitWrite(['rev-parse', '--short', 'HEAD'])).out.trim();
+    m.params = { ...m.params, commit: { sha, message: text, count: files.length } };
+    upd(m);
+    if (state.wf && state.wf.doneId === m.id) { state.wf.commit = { sha, files }; save(); }
+    return { ok: true, sha };
+  } finally { committing = false; }
 }
 
 // ---------------------------------------------------------------------------
@@ -1719,6 +1778,10 @@ async function handler(req, res) {
         const id = str(body.id);
         const err = await (p === '/api/new' ? newChat() : p === '/api/open' ? openChat(id) : deleteChat(id));
         return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
+      }
+      if (p === '/api/commit') {
+        const r = await commitDone(body.id, body.message);
+        return send(res, r.error ? 409 : 200, r);
       }
       if (p === '/api/review' || p === '/api/implement') {
         const err = await startFrom(body.id, p === '/api/implement');

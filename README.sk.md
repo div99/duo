@@ -45,6 +45,7 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 3. **Implementuj, alebo daj posúdiť** – pod odpoveďou sú dve tlačidlá. **Implementovať** návrh rovno naprogramuje a kontrolu kódu si potom môžeš vyžiadať. **Dať posúdiť** ho pošle druhému agentovi a pokračuje sa takto:
 4. **Rozhodni** – o sporných bodoch agenti najviac 3 kolá diskutujú. Ak sa nezhodnú, vyberieš ty alebo napíšeš vlastné riešenie.
 5. **Vyber, kto bude programovať** – druhý skontroluje zmeny. Chyby sa opravia, a ak niečo nie je jasné, agent sa ťa opýta. Ak nezmení žiadny súbor, môžeš mu odpovedať a programovanie sa spustí znova.
+6. **Komitni** – na konci si zmeny pozrieš a komitneš ich priamo z DUO. Push DUO nerobí.
 
 ## Čo sa hodí vedieť
 

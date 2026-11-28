@@ -45,6 +45,7 @@ DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-clic
 3. **Implement, or ask for a review** – there are two buttons under an answer. **Implement** writes the code right away, and you can ask for a code check afterwards. **Ask to review** sends it to the other agent and continues like this:
 4. **Decide** – the agents discuss disputed points for at most 3 rounds. If they do not agree, you choose or write your own solution.
 5. **Choose who writes the code** – the other one checks the changes. Problems get fixed, and if something is unclear, the agent asks you. If no file was changed, you can reply and the implementation runs again.
+6. **Commit** – at the end you can view the changes and commit them right from DUO. DUO does not push.
 
 ## Good to know
 
