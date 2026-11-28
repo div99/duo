@@ -328,6 +328,10 @@ async function shot(cdp, name, { width, height, dark }) {
     await sleep(300);
     check(await cdp.eval(`${H}.hidden && document.getElementById('shade').hidden`), '390 px: po výbere sa panel zatvorí');
 
+    // Spotreba tokenov pri odpovedi.
+    const tok = await cdp.eval(`(() => { const t = [...document.querySelectorAll('.tok:not([hidden])')].pop(); return t ? { text: t.textContent, title: t.title } : null; })()`);
+    check(tok && /^vstup [\d,]+k · výstup \d+/.test(tok.text) && tok.title.startsWith('Spotrebované tokeny'), 'spotreba tokenov pri odpovedi', JSON.stringify(tok));
+
     // Panel Projekt: strom a diff.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
     fs.writeFileSync(path.join(PROJ, 'README.md'), '# app\n\nNový riadok.\n');

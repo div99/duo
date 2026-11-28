@@ -441,7 +441,8 @@ async function setProject() {
     await waitFor((s) => since(s, start).some((m) => m.ctype === 'decision') && idle(s), 8000, 'posúdenie');
     const cs = calls().slice(before);
     assert(cs.find((c) => c.role === 'author').prompt.includes('Write in English'), 'návrh po anglicky');
-    assert(cs.find((c) => c.role === 'review').prompt.includes('in the role REVIEWER') && cs.find((c) => c.role === 'review').prompt.includes('Review this proposal.'), 'posúdenie po anglicky');
+    const rvEn = cs.find((c) => c.role === 'review').prompt;
+    assert(rvEn.includes('in the role REVIEWER') && rvEn.includes("The user's request") && rvEn.includes('Task.'), 'posúdenie po anglicky so zadaním');
     eq((await req('POST', '/api/lang', { lang: 'sk' })).json.lang, 'sk', 'späť slovenčina');
   });
 
@@ -658,6 +659,57 @@ async function setProject() {
     eq([top.git, top.files.map((f) => [f.path, !!f.dir]).sort()], [false, [['dnu', true], ['von', false]]], 'vrchná úroveň');
     eq((await req('GET', '/api/files?dir=dnu')).json.files.map((f) => f.path), ['dnu/a.txt'], 'podpriečinok');
     for (const bad of ['..', 'von', '/etc']) eq((await req('GET', '/api/files?dir=' + encodeURIComponent(bad))).status, 400, 'mimo projektu: ' + bad);
+  });
+
+  await test('Posudzovateľ, implementujúci aj code reviewer dostanú zadanie, dohodu, obrázky a zoznam zmien', async () => {
+    ctrl({ scenario: 'stuck' });
+    await stopServer(server);
+    server = await startServer();
+    const proj = path.join(TMP, 'kontext');
+    const w = (f, t) => fs.writeFileSync(path.join(proj, f), t);
+    const git = (...a) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: proj });
+    fs.mkdirSync(proj, { recursive: true });
+    w('moje.txt', 'a\n'); w('impl.txt', 'x\n'); git('init', '-q'); git('add', '.'); git('commit', '-qm', 'init');
+    // Staršie nekomitnuté zmeny používateľa: jedna mimo úlohy, druhá v súbore, ktorý agent prepíše.
+    w('moje.txt', 'moja zmena\n'); w('impl.txt', 'y\n');
+    eq((await post('/api/project', { path: proj })).status, 200, 'projekt');
+    const img = (await post('/api/upload', { data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' })).json.id;
+    const before = calls().length;
+    await post('/api/message', { text: 'ZADANIE-EXPORT podľa obrázka', to: ['cl'], images: [img] });
+    await waitFor(done(1), 8000, 'návrh');
+    await msg('DOPLNENIE-BOM', ['cl']);
+    await waitFor(done(2), 8000, 'doplnenie');
+    await reviewBy('cx');
+    let s = await waitFor((s) => idle(s) && lastCard(s, 'summary') && s, 15000, 'prehľad');
+    const sum = lastCard(s, 'summary');
+    for (const r of sum.rows) await decide({ id: sum.id, row: r.id, value: 'own', text: 'ROZHODNUTIE-' + r.id });
+    s = await state();
+    await decide({ id: lastCard(s, 'decision').id, value: 'cx' });
+    await waitFor((s) => idle(s) && lastCard(s, 'question'), 15000, 'otázka');
+    const cs = calls().slice(before);
+    const of = (role) => cs.find((c) => c.role === role);
+    const has = (c, ...t) => t.every((x) => c.prompt.includes(x));
+    assert(has(of('review'), 'ZADANIE-EXPORT', 'DOPLNENIE-BOM', 'Staršie odpovede agenta Claude'), 'posudzovateľ: zadanie a staršie odpovede');
+    assert(of('review').args.some((a) => a.startsWith('--image=') && a.endsWith(img)), 'posudzovateľ dostal obrázok');
+    assert(!of('implement').args.some((a) => a.startsWith('--image=')), 'ten istý obrázok sa neposiela dvakrát');
+    assert(has(of('implement'), 'ZADANIE-EXPORT', 'ROZHODNUTIE-P1'), 'implementujúci: zadanie a rozhodnutia');
+    const cr = of('codereview');
+    assert(has(cr, 'ZADANIE-EXPORT', 'ROZHODNUTIE-P2', '- impl.txt (mal nekomitnuté zmeny už predtým)'), 'code reviewer: ' + cr.prompt);
+    assert(!cr.prompt.includes('moje.txt'), 'cudzie zmeny code reviewer nedostane');
+  });
+
+  await test('Spotreba tokenov pri odpovediach (codex: rozdiel súčtov relácie)', async () => {
+    ctrl({ scenario: 'agree' });
+    await post('/api/new');
+    await msg('Prvá.', ['cl', 'cx']);
+    await waitFor(done(2), 8000, 'odpovede');
+    await msg('Druhá.', ['cx']);
+    const s = await waitFor(done(3), 8000, 'druhá');
+    const u = s.messages.filter((m) => m.kind === 'agent').map((m) => [m.agent, m.usage]);
+    eq(u.find((x) => x[0] === 'cl')[1], { in: 24404, cached: 22000, out: 650 }, 'claude');
+    eq(u.filter((x) => x[0] === 'cx').map((x) => x[1]), [{ in: 31000, cached: 24000, out: 480 }, { in: 31000, cached: 24000, out: 480 }], 'codex po ťahoch');
+    await sleep(400); // chat sa ukladá s krátkym oneskorením
+    eq(readJson('chats', s.chat + '.json').codexTotal.in, 62000, 'súčet relácie sa pamätá');
   });
 
   await test('Chýbajúce CLI → chyba v chate', async () => {

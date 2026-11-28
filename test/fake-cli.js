@@ -120,7 +120,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
     await sleep(delay);
     out({ type: 'assistant', message: { content: [{ type: 'text', text: a.text }] }, session_id: session });
     out({ type: 'rate_limit_event' });
-    out({ type: 'result', subtype: 'success', is_error: false, result: a.text, session_id: session });
+    out({ type: 'result', subtype: 'success', is_error: false, result: a.text, session_id: session, usage: { input_tokens: 4, cache_creation_input_tokens: 2400, cache_read_input_tokens: 22000, output_tokens: 650 } });
   } else {
     out({ type: 'thread.started', thread_id: session });
     out({ type: 'item.completed', item: { id: 'w', type: 'error', message: 'deprecated config warning' } });
@@ -137,6 +137,12 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + '\n');
     }
     await sleep(delay);
     out({ type: 'item.completed', item: { id: 'm', type: 'agent_message', text: a.text } });
-    out({ type: 'turn.completed', usage: {} });
+    // Súčet za reláciu, ako ho hlási codex.
+    const store = (process.env.DUO_FAKE_CTRL || path.join(require('os').tmpdir(), 'duo-fake')) + '.turns.json';
+    let turns = {};
+    try { turns = JSON.parse(fs.readFileSync(store, 'utf8')); } catch { /* prvý ťah */ }
+    const n = (turns[session] = (turns[session] || 0) + 1);
+    fs.writeFileSync(store, JSON.stringify(turns));
+    out({ type: 'turn.completed', usage: { input_tokens: 31000 * n, cached_input_tokens: 24000 * n, output_tokens: 480 * n } });
   }
 })();

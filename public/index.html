@@ -43,9 +43,10 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 .av{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;color:#fff;font-weight:700;font-size:13px}
 .av.cl{background:var(--cl)}.av.cx{background:var(--cx)}
 .ag{flex:1}
-.hd{display:flex;align-items:baseline;gap:8px;margin-bottom:4px}
+.hd{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:8px;margin-bottom:4px}
 .hd b{font-weight:600}
 .role{font-size:12px;color:var(--mute)}
+.tok{font-size:12px;color:var(--mute);white-space:nowrap;margin-left:auto;font-variant-numeric:tabular-nums}
 .act{font-size:13px;color:var(--mute);border:0;background:none;padding:2px 0;display:flex;align-items:center;gap:6px;text-align:left}
 .act .sp{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--mute);border-top-color:transparent;animation:spin .8s linear infinite}
 .act.end .sp{display:none}
@@ -225,6 +226,7 @@ textarea:focus-visible{outline:none}
 .ic img{width:18px;height:18px;display:block;pointer-events:none}
 .av img{width:60%;height:60%;display:block}
 .act[hidden]{display:none}
+.tok[hidden]{display:none}
 .txt:empty{display:none}
 .txt>:first-child{margin-top:0}
 .txt h3{margin:14px 0 4px;font-size:16px}
@@ -320,6 +322,7 @@ const I18N = {
     stop: 'Zastaviť', stoppedNote: 'Zastavené.', invalidNote: 'Odpoveď nemala platný výsledok. Automatický postup sa zastavil – pokračuj správou.',
     reviewBtn: (r) => (r === 'cx' ? 'Dať posúdiť Codexu' : 'Dať posúdiť Claudovi'),
     copy: 'Kopírovať', copied: 'Skopírované', removeImage: 'Odstrániť obrázok', image: 'Obrázok',
+    tok: (i, o) => `vstup ${i} · výstup ${o}`, tokTitle: (i, c, o) => `Spotrebované tokeny: vstup ${i} (z toho z cache ${c}), výstup ${o}`,
     asks: (a) => `${N[a]} sa pýta:`, ownAnswer: 'Alebo odpovedz vlastnými slovami…', ownDecision: 'Alebo napíš vlastné rozhodnutie…',
     summary: (n) => `Po 3 kolách ${plSk(n, 'zostal', 'zostali', 'zostalo')} ${n} ${plSk(n, 'bod', 'body', 'bodov')} bez zhody.`, decide: 'Rozhodni:', point: 'Bod',
     asAgent: (a) => (a === 'cl' ? 'Podľa Clauda' : 'Podľa Codexu'),
@@ -367,6 +370,7 @@ const I18N = {
     stop: 'Stop', stoppedNote: 'Stopped.', invalidNote: 'The answer had no valid result. The automatic workflow stopped – continue with a message.',
     reviewBtn: (r) => `Ask ${N[r]} to review`,
     copy: 'Copy', copied: 'Copied', removeImage: 'Remove image', image: 'Image',
+    tok: (i, o) => `in ${i} · out ${o}`, tokTitle: (i, c, o) => `Tokens used: input ${i} (${c} from cache), output ${o}`,
     asks: (a) => `${N[a]} asks:`, ownAnswer: 'Or answer in your own words…', ownDecision: 'Or write your own decision…',
     summary: (n) => `After 3 rounds, ${n} ${plEn(n, 'point is', 'points are')} still disputed.`, decide: 'Decide:', point: 'Point',
     asAgent: (a) => `As ${N[a]} says`,
@@ -713,7 +717,7 @@ function build(m) {
   }
   if (m.kind === 'sys') { el = frag('<div class="sys"></div>'); el.textContent = sysText(m); return el; }
   if (m.kind === 'agent') {
-    el = frag(`<div class="msg">${avatar(m.agent)}<div class="ag"><div class="hd"><b>${N[m.agent]}</b><span class="role"></span></div><button class="act" type="button" aria-expanded="false"><span class="sp" aria-hidden="true"></span><span class="lbl"></span></button><div class="log"></div><div class="txt"></div><div class="xtra"></div></div></div>`);
+    el = frag(`<div class="msg">${avatar(m.agent)}<div class="ag"><div class="hd"><b>${N[m.agent]}</b><span class="role"></span><span class="tok" hidden></span></div><button class="act" type="button" aria-expanded="false"><span class="sp" aria-hidden="true"></span><span class="lbl"></span></button><div class="log"></div><div class="txt"></div><div class="xtra"></div></div></div>`);
     const agent = m;
     el.querySelector('.ag').append(copyRow(() => stripDuo((S.msgs.get(agent.id) || agent).text)));
     const act = el.querySelector('.act'), log = el.querySelector('.log');
@@ -789,6 +793,14 @@ function diffHtml(rows) {
 function updateAgent(el, m) {
   const hd = el.querySelector('.hd'), act = el.querySelector('.act'), lbl = el.querySelector('.lbl'), log = el.querySelector('.log'), txt = el.querySelector('.txt'), xtra = el.querySelector('.xtra');
   el.querySelector('.role').textContent = m.role ? T().role[m.role] || m.role : '';
+  const tok = el.querySelector('.tok'), u = m.status !== 'running' && m.usage;
+  tok.hidden = !u;
+  if (u) {
+    const loc = LANG === 'en' ? 'en-GB' : 'sk-SK';
+    const short = (n) => (n < 1000 ? String(n) : (n / 1000).toLocaleString(loc, { maximumFractionDigits: n < 100000 ? 1 : 0 }) + 'k');
+    tok.textContent = T().tok(short(u.in), short(u.out));
+    tok.title = T().tokTitle(u.in.toLocaleString(loc), u.cached.toLocaleString(loc), u.out.toLocaleString(loc));
+  }
   const cprow = el.querySelector('.ag > .cprow');
   if (cprow) cprow.hidden = m.status === 'running' || !stripDuo(m.text);
   const runningNow = m.status === 'running';

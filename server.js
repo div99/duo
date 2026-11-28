@@ -73,7 +73,7 @@ const untilde = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.joi
 // ---------------------------------------------------------------------------
 // Stav
 
-const emptyChat = (project) => ({ id: crypto.randomBytes(8).toString('hex'), project, sessions: { cl: null, cx: null }, messages: [], wf: null, updated: 0 });
+const emptyChat = (project) => ({ id: crypto.randomBytes(8).toString('hex'), project, sessions: { cl: null, cx: null }, codexTotal: null, messages: [], wf: null, updated: 0 });
 
 // state = jazyk, počítadlo správ a otvorený chat.
 let state = { seq: 0, lang: 'sk', ...emptyChat(os.homedir()) };
@@ -83,7 +83,7 @@ const lang = () => (state.lang === 'en' ? 'en' : 'sk');
 // Zoznam uložených chatov pre históriu (id → popis).
 const chats = new Map();
 const chatPath = (id) => path.join(CHATS_DIR, id + '.json');
-const chatData = (c) => ({ id: c.id, project: c.project, sessions: c.sessions, messages: c.messages, wf: c.wf, updated: c.updated });
+const chatData = (c) => ({ id: c.id, project: c.project, sessions: c.sessions, codexTotal: c.codexTotal, messages: c.messages, wf: c.wf, updated: c.updated });
 function chatMeta(c) {
   const first = c.messages.find((m) => m.kind === 'user');
   return {
@@ -113,6 +113,7 @@ function normalizeChat(c) {
     id: c.id,
     project: typeof c.project === 'string' ? c.project : os.homedir(),
     sessions: { cl: null, cx: null, ...c.sessions },
+    codexTotal: c.codexTotal || null,
     messages: c.messages,
     wf: c.wf || null,
     updated: c.updated || (last && last.ts) || 0,
@@ -351,6 +352,41 @@ function pointResult(p, w, en) {
   return p.final || p.pos[w.reviewer] || '';
 }
 
+// Bloky spoločné pre posúdenie, implementáciu a kontrolu kódu. Autor má staršie správy vo svojej konverzácii.
+function taskBlock(w, en) {
+  if (!w.task || !w.task.length) return '';
+  const head = en ? `The user's request – messages from the user to ${NAME[w.author]}, oldest first:` : `Zadanie používateľa – správy agentovi ${NAME[w.author]}, od najstaršej:`;
+  const imgs = w.images && w.images.length ? (en ? '\nThe request comes with attached images.' : '\nK zadaniu patria priložené obrázky.') : '';
+  return `\n${head}\n${quote(w.task.join('\n\n---\n\n'))}${imgs}\n`;
+}
+function earlierBlock(w, en) {
+  if (!w.earlier || !w.earlier.length) return '';
+  const head = en ? `Earlier answers of ${NAME[w.author]} on the same matter, oldest first (the proposal above takes priority):` : `Staršie odpovede agenta ${NAME[w.author]} k tej istej veci, od najstaršej (návrh vyššie má prednosť):`;
+  return `\n${head}\n${quote(w.earlier.join('\n\n---\n\n'))}\n`;
+}
+function resultBlock(w, en) {
+  if (!w.points.length) return '';
+  const lines = w.points.map((p) => (en ? `- ${p.id} "${p.title}": ${pointResult(p, w, true)}` : `- ${p.id} „${p.title}“: ${pointResult(p, w, false)}`));
+  const head = en ? 'Result of the review, discussion and the user\'s decisions (takes priority over the proposal):' : 'Výsledok posúdenia, diskusie a rozhodnutí používateľa (má prednosť pred návrhom):';
+  return `\n${head}\n${lines.join('\n')}\n`;
+}
+// w.changed: súbory zmenené implementujúcim, [] ak sa nezistila zmena, null mimo gitu.
+function changesBlock(w, en) {
+  if (!w.changed) return en ? 'Check the files that the proposal concerns.' : 'Skontroluj súbory, ktorých sa návrh týka.';
+  if (!w.changed.length) return en ? 'Run git status and git diff in the project folder and check the changes.' : 'Spusti v priečinku projektu príkazy git status a git diff a skontroluj zmeny.';
+  const note = (f) => {
+    const n = [];
+    if (f.removed) n.push(en ? 'removed or reverted' : 'zmazaný alebo vrátený');
+    else if (f.isNew) n.push(en ? 'new file' : 'nový súbor');
+    if (f.pre) n.push(en ? 'had uncommitted changes before' : 'mal nekomitnuté zmeny už predtým');
+    return n.length ? ` (${n.join(', ')})` : '';
+  };
+  const list = w.changed.map((f) => `- ${f.path}${note(f)}`).join('\n');
+  return en
+    ? `The implementer changed these files:\n${list}\nCheck only these changes: use git diff -- <file> and read new files in full. Do not review other uncommitted changes in the project.`
+    : `Implementujúci zmenil tieto súbory:\n${list}\nSkontroluj iba tieto zmeny: použi git diff -- <súbor> a nové súbory prečítaj celé. Ostatné nekomitnuté zmeny v projekte neposudzuj.`;
+}
+
 const PROMPTS_SK = {
   author: ({ text, me, dual }) =>
     `Používateľ ti píše cez aplikáciu DUO:
@@ -361,14 +397,11 @@ Ak je to úloha pre projekt v aktuálnom priečinku, preskúmaj projekt a napí�
 Teraz iba čítaj, nič nemeň. Ak v tejto konverzácii už máš predchádzajúci návrh, uprav ho podľa novej správy.
 Nepíš svoju rolu ani nadpis typu „Návrh“. Píš po slovensky.`,
 
-  review: ({ text, proposal, author, dual }) =>
-    `Si v aplikácii DUO v roli POSUDZOVATEĽ. Agent ${NAME[author]} napísal tento návrh:
-${quote(proposal)}
-${dual ? `\nK tej istej úlohe si predtým napísal aj vlastný návrh (máš ho v tejto konverzácii). Ak je tvoje riešenie v niečom lepšie, uveď to ako bod so statusom "disagree".\n` : ''}
-Používateľ k tomu píše:
-${quote(text)}
-
-Posúď návrh a over ho v kóde projektu. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
+  review: ({ w, dual }) =>
+    `Si v aplikácii DUO v roli POSUDZOVATEĽ. Agent ${NAME[w.author]} napísal tento návrh:
+${quote(w.proposal)}
+${earlierBlock(w, false)}${taskBlock(w, false)}${dual ? `\nK tej istej úlohe si predtým napísal aj vlastný návrh (máš ho v tejto konverzácii). Ak je tvoje riešenie v niečom lepšie, uveď to ako bod so statusom "disagree".\n` : ''}
+Posúď, či návrh spĺňa zadanie, a over ho v kóde projektu. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
 Rozdeľ posudok na body P1, P2, … Každý bod má krátky názov ("title").
 Pre každý bod daj "status": "agree", ak s danou časťou návrhu súhlasíš, alebo "disagree", ak ju spochybňuješ.
 Do "position" napíš krátke vysvetlenie. Pri nesúhlase napíš aj svoje riešenie.
@@ -394,24 +427,22 @@ Do bloku daj iba body ${points.map((p) => p.id).join(', ')}. Píš po slovensky.
 ${blockRule('points')}`;
   },
 
-  implement: ({ w }) => {
-    const lines = w.points.map((p) => `- ${p.id} „${p.title}“: ${pointResult(p, w, false)}`);
-    return `Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Teraz máš povolenie upravovať súbory v priečinku projektu.
-
+  implement: ({ w }) =>
+    `Si v aplikácii DUO v roli IMPLEMENTUJÚCI. Teraz máš povolenie upravovať súbory v priečinku projektu.
+${taskBlock(w, false)}
 Dohodnutý návrh (autor: ${NAME[w.author]}):
 ${quote(w.proposal)}
-${lines.length ? `\nVýsledok posúdenia a diskusie (má prednosť pred návrhom):\n${lines.join('\n')}\n` : ''}
+${resultBlock(w, false)}
 Implementuj dohodnutý návrh. Nerob nič navyše.
 Ak projekt má testy, spusti ich.
-Na konci napíš krátko, čo si zmenil, a výsledok testov. Píš po slovensky.`;
-  },
+Na konci napíš krátko, čo si zmenil, a výsledok testov. Píš po slovensky.`,
 
   codereview: ({ w }) =>
     `Si v aplikácii DUO v roli CODE REVIEWER. Agent ${NAME[w.implementer]} práve implementoval tento dohodnutý návrh:
 ${quote(w.proposal)}
-
-Spusti v priečinku projektu príkazy git status a git diff a skontroluj zmeny.
-Hľadaj chyby, chýbajúce prípady a rozpory s návrhom. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
+${taskBlock(w, false)}${resultBlock(w, false)}
+${changesBlock(w, false)}
+Hľadaj chyby, chýbajúce prípady a rozpory so zadaním a s dohodou. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
 Každý nález je jedna položka F1, F2, … s krátkym názvom ("title") a vysvetlením ("text").
 Ak nemáš žiadny nález, daj prázdny zoznam "findings". Píš po slovensky.
 
@@ -458,14 +489,11 @@ If this is a task for the project in the current folder, explore the project and
 For now, only read – do not change anything. If you already made an earlier proposal in this conversation, update it according to the new message.
 Do not state your role and do not use a heading like "Proposal". Write in English.`,
 
-  review: ({ text, proposal, author, dual }) =>
-    `You are in the DUO app in the role REVIEWER. The agent ${NAME[author]} wrote this proposal:
-${quote(proposal)}
-${dual ? `\nYou also wrote your own proposal for the same task earlier (it is in this conversation). If your solution is better in some way, give it as a point with the status "disagree".\n` : ''}
-The user adds:
-${quote(text)}
-
-Review the proposal and verify it against the project code. Only read – do not change anything. Be brief and specific.
+  review: ({ w, dual }) =>
+    `You are in the DUO app in the role REVIEWER. The agent ${NAME[w.author]} wrote this proposal:
+${quote(w.proposal)}
+${earlierBlock(w, true)}${taskBlock(w, true)}${dual ? `\nYou also wrote your own proposal for the same task earlier (it is in this conversation). If your solution is better in some way, give it as a point with the status "disagree".\n` : ''}
+Review whether the proposal fulfils the request and verify it against the project code. Only read – do not change anything. Be brief and specific.
 Split the review into points P1, P2, … Each point has a short name ("title").
 For each point set "status": "agree" if you agree with that part of the proposal, or "disagree" if you dispute it.
 In "position" write a short explanation. When you disagree, also give your solution.
@@ -491,24 +519,22 @@ Put only the points ${points.map((p) => p.id).join(', ')} in the block. Write in
 ${blockRuleEn('points')}`;
   },
 
-  implement: ({ w }) => {
-    const lines = w.points.map((p) => `- ${p.id} "${p.title}": ${pointResult(p, w, true)}`);
-    return `You are in the DUO app in the role IMPLEMENTER. You now have permission to edit files in the project folder.
-
+  implement: ({ w }) =>
+    `You are in the DUO app in the role IMPLEMENTER. You now have permission to edit files in the project folder.
+${taskBlock(w, true)}
 Agreed proposal (author: ${NAME[w.author]}):
 ${quote(w.proposal)}
-${lines.length ? `\nResult of the review and discussion (takes priority over the proposal):\n${lines.join('\n')}\n` : ''}
+${resultBlock(w, true)}
 Implement the agreed proposal. Do nothing extra.
 If the project has tests, run them.
-At the end, write briefly what you changed and the test result. Write in English.`;
-  },
+At the end, write briefly what you changed and the test result. Write in English.`,
 
   codereview: ({ w }) =>
     `You are in the DUO app in the role CODE REVIEWER. The agent ${NAME[w.implementer]} has just implemented this agreed proposal:
 ${quote(w.proposal)}
-
-Run git status and git diff in the project folder and check the changes.
-Look for bugs, missing cases and conflicts with the proposal. Only read – do not change anything. Be brief and specific.
+${taskBlock(w, true)}${resultBlock(w, true)}
+${changesBlock(w, true)}
+Look for bugs, missing cases and conflicts with the request and the agreement. Only read – do not change anything. Be brief and specific.
 Each finding is one item F1, F2, … with a short name ("title") and an explanation ("text").
 If you have no findings, give an empty "findings" list. Write in English.
 
@@ -633,6 +659,31 @@ function imageNote(paths) {
     : `Používateľ priložil ${paths.length === 1 ? 'obrázok' : 'obrázky'}. Pozri si ${paths.length === 1 ? 'ho' : 'ich'} nástrojom Read:\n${list}\n\n`;
 }
 
+// Spotreba jedného ťahu: { in: celý vstup, cached: z toho z cache, out: výstup }.
+const num = (v) => Number(v) || 0;
+function claudeUsage(u) {
+  if (!u || u.output_tokens == null) return null;
+  const cached = num(u.cache_read_input_tokens);
+  return { in: num(u.input_tokens) + num(u.cache_creation_input_tokens) + cached, cached, out: num(u.output_tokens) };
+}
+// Codex hlási súčet za celú reláciu, ťah je rozdiel oproti predchádzajúcemu.
+function codexUsage(u, resumed) {
+  if (!u || u.output_tokens == null) return null;
+  const total = { sid: state.sessions.cx, in: num(u.input_tokens), cached: num(u.cached_input_tokens), out: num(u.output_tokens) };
+  const base = state.codexTotal;
+  state.codexTotal = total;
+  const turn = { in: total.in, cached: total.cached, out: total.out };
+  if (!resumed) return turn;
+  if (!base || base.sid !== total.sid) return null; // predchádzajúci súčet nepoznáme
+  if (total.in < base.in || total.out < base.out) return turn;
+  return { in: total.in - base.in, cached: Math.max(0, total.cached - base.cached), out: total.out - base.out };
+}
+function addUsage(msg, u) {
+  if (!u) return;
+  const a = msg.usage || { in: 0, cached: 0, out: 0 };
+  msg.usage = { in: a.in + u.in, cached: a.cached + u.cached, out: a.out + u.out };
+}
+
 // Spustí jeden proces. hooks: onText(t), onAct({label, detail}).
 function execCli(agent, prompt, write, hooks, images = []) {
   return new Promise((resolve) => {
@@ -660,6 +711,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
     let events = 0;
     let stderr = '';
     let buf = '';
+    let usage = null;
     let settled = false;
 
     const handle = (ev) => {
@@ -674,6 +726,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
         } else if (ev.type === 'result') {
           if (ev.session_id) state.sessions.cl = ev.session_id;
           completed = true;
+          usage = claudeUsage(ev.usage);
           if (ev.is_error) error = { key: 'agentError', params: { a: 'cl' }, raw: str(ev.result) };
           else finalText = typeof ev.result === 'string' ? ev.result : null;
         }
@@ -691,7 +744,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
               hooks.onAct({ label: add ? 'creating' : 'editing', detail: (add ? 'write ' : 'edit ') + rel(ch.path) + (ch.kind === 'delete' ? ' (deleted)' : '') });
             }
           }
-        } else if (ev.type === 'turn.completed') completed = true;
+        } else if (ev.type === 'turn.completed') { completed = true; usage = codexUsage(ev.usage, !!sid); }
         else if (ev.type === 'turn.failed') error = { key: 'agentError', params: { a: 'cx' }, raw: str(ev.error && ev.error.message) };
         else if (ev.type === 'error') softError = str(ev.message) || softError;
       }
@@ -720,7 +773,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
       emitBusy();
       save();
       run.finish();
-      resolve({ ...r, texts, events, usedSession: !!sid });
+      resolve({ ...r, texts, events, usage, usedSession: !!sid });
     };
 
     proc.on('error', (e) => {
@@ -770,6 +823,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
     state.sessions[agent] = null;
     r = await execCli(agent, prompt, opts.write, hooks, imgs);
   }
+  addUsage(msg, r.usage);
 
   const finish = (status, extra = {}) => {
     Object.assign(msg, { status }, extra);
@@ -789,6 +843,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
     msg.label = 'fixingFormat';
     upd(msg);
     const r2 = await execCli(agent, P().repair(opts.expect), false, { onText: () => {}, onAct: hooks.onAct, onLabel: () => {} });
+    addUsage(msg, r2.usage);
     if (r2.status === 'stopped') return finish('stopped');
     if (r2.status === 'ok') parsed = parseDuo(r2.text, opts.expect);
   }
@@ -829,6 +884,44 @@ function alive(tok, w, res) {
 
 function setStep(w, step) { w.step = step; w.halted = false; emitWf(); }
 
+// Dlhý zoznam textov sa skráti na daný počet znakov, prednosť majú najnovšie.
+function newestTexts(texts, max) {
+  const out = [];
+  let left = max;
+  for (let i = texts.length - 1; i >= 0 && left > 200; i--) {
+    const t = texts[i].length > left ? texts[i].slice(0, left) + ' …' : texts[i];
+    out.unshift(t);
+    left -= t.length;
+  }
+  return out;
+}
+// V zadaní má prednosť prvá správa (opis úlohy), potom najnovšie doplnenia.
+function clipTask(texts, max) {
+  if (texts.length < 2 || texts.reduce((n, t) => n + t.length, 0) <= max) return newestTexts(texts, max);
+  const first = newestTexts([texts[0]], Math.floor(max * 0.65))[0];
+  return [first, ...newestTexts(texts.slice(1), max - first.length)];
+}
+// Od posledného dokončeného postupu: správy používateľa autorovi, staršie odpovede autora a obrázky.
+function reviewContext(m, A, R) {
+  const end = state.messages.indexOf(m);
+  let from = end;
+  while (from > 0 && !(state.messages[from - 1].kind === 'sys' && state.messages[from - 1].key === 'done')) from--;
+  const part = state.messages.slice(from, end);
+  const asks = part.filter((x) => x.kind === 'user' && x.to.includes(A));
+  const earlier = part.filter((x) => x.kind === 'agent' && x.agent === A && (x.role === '' || x.role === 'author') && x.status === 'done' && str(x.text)).map((x) => x.text);
+  const images = [...new Set(asks.flatMap((x) => x.images || []))].slice(-MAX_IMAGES);
+  // seen: obrázky, ktoré už agent dostal spolu so správou.
+  const seen = Object.fromEntries([A, R].map((a) => [a, asks.filter((x) => x.to.includes(a)).flatMap((x) => x.images || [])]));
+  return { task: clipTask(asks.map((x) => x.text), 12000), earlier: newestTexts(earlier, 8000), images, seen };
+}
+// Obrázky zo zadania, ktoré agent ešte nevidel.
+function unseenImages(w, a) {
+  if (!w.images || !w.seen) return [];
+  const list = w.images.filter((i) => !w.seen[a].includes(i) && fs.existsSync(imagePath(i)));
+  w.seen[a].push(...list);
+  return list;
+}
+
 // Posúdenie spustené tlačidlom pod odpoveďou agenta. Posudzuje druhý agent.
 async function reviewMessage(id) {
   const m = findMsg(String(id || ''));
@@ -848,19 +941,19 @@ async function reviewMessage(id) {
   let e = i + 1;
   while (e < state.messages.length && state.messages[e].kind !== 'user') e++;
   const dual = state.messages.slice(u + 1, e).some((x) => x.kind === 'agent' && x.agent === R && x.role === '' && x.status === 'done' && str(x.text));
-  state.wf = { id: newId(), step: 'proposal', author: A, reviewer: R, proposal: m.text, authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
+  state.wf = { id: newId(), step: 'proposal', author: A, reviewer: R, proposal: m.text, ...reviewContext(m, A, R), authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
   sys('reviewStart', { r: R, a: A });
-  track(startReview(lang() === 'en' ? 'Review this proposal.' : 'Posúď tento návrh.', tok, dual));
+  track(startReview(tok, dual));
   return null;
 }
 
-async function startReview(text, tok, dual) {
+async function startReview(tok, dual) {
   const w = state.wf;
   const R = w.reviewer;
   const am = findMsg(w.authorMsg);
   if (am && am.role !== 'author') { am.role = 'author'; upd(am); }
   setStep(w, 'review');
-  const res = await runAgent(R, 'reviewer', P().review({ text, proposal: w.proposal, author: w.author, dual }), { expect: 'points' });
+  const res = await runAgent(R, 'reviewer', P().review({ w, dual }), { expect: 'points', images: unseenImages(w, R) });
   if (!alive(tok, w, res)) return;
   const pts = res.parsed.points;
   w.points = pts.map((p) => ({ id: p.id, title: p.title || p.id, open: p.status === 'disagree', pos: { [R]: p.position, [w.author]: '' }, final: p.status === 'agree' ? p.position : null }));
@@ -935,7 +1028,8 @@ async function gitOut(args) {
 }
 async function gitSnapshot() {
   if ((await gitOut(['rev-parse', '--is-inside-work-tree'])) === null) return null;
-  const tracked = (await gitOut(['diff', '--numstat', 'HEAD'])) ?? (await gitOut(['diff', '--numstat'])) ?? '';
+  const numstat = ['diff', '--relative', '--no-renames', '--numstat'];
+  const tracked = (await gitOut([...numstat, 'HEAD'])) ?? (await gitOut(numstat)) ?? '';
   const untracked = (await gitOut(['ls-files', '--others', '--exclude-standard', '-z'])) || '';
   const map = {};
   for (const line of tracked.split('\n')) {
@@ -950,14 +1044,29 @@ async function gitSnapshot() {
     } catch { /* nečitateľný súbor */ }
     map[f] = { add: n, del: 0, isNew: true };
   }
+  // Odtlačok obsahu: zmena sa zistí aj pri súbore, ktorý bol upravený už predtým.
+  for (const [f, s] of Object.entries(map)) {
+    try { s.hash = crypto.createHash('sha1').update(fs.readFileSync(path.join(state.project, f))).digest('hex'); } catch { s.hash = ''; }
+  }
   return map;
+}
+// Súbory, ktoré sa medzi dvoma snímkami zmenili (pre code reviewera).
+function changedFiles(before, after) {
+  const was = before || {};
+  const rows = [];
+  for (const [p, s] of Object.entries(after)) {
+    const b = was[p];
+    if (!b || b.hash !== s.hash) rows.push({ path: p, isNew: s.isNew, pre: !!b });
+  }
+  for (const p of Object.keys(was)) if (!after[p]) rows.push({ path: p, removed: true, pre: true });
+  return rows.slice(0, 60);
 }
 function changeSummary(before, after) {
   if (!after) return null;
   const rows = [];
   for (const [p, s] of Object.entries(after)) {
     const b = before && before[p];
-    if (!b || b.add !== s.add || b.del !== s.del || b.isNew !== s.isNew) rows.push({ path: p, ...s });
+    if (!b || b.hash !== s.hash || b.isNew !== s.isNew) rows.push({ path: p, add: s.add, del: s.del, isNew: s.isNew });
   }
   return rows.length ? rows.slice(0, 60) : null;
 }
@@ -969,8 +1078,10 @@ async function implement(w, I, tok) {
   sys('permission', { a: I });
   const before = await gitSnapshot();
   if (!alive(tok, w)) return;
-  const res = await runAgent(I, 'implementing', P().implement({ w }), { write: true, auto: true });
-  const diff = changeSummary(before, await gitSnapshot());
+  const res = await runAgent(I, 'implementing', P().implement({ w }), { write: true, auto: true, images: unseenImages(w, I) });
+  const after = await gitSnapshot();
+  const diff = changeSummary(before, after);
+  w.changed = after ? changedFiles(before, after) : null;
   if (diff) { res.msg.diff = diff; upd(res.msg); }
   if (!alive(tok, w, res)) return;
   await codeReview(w, tok);
@@ -980,7 +1091,7 @@ async function codeReview(w, tok) {
   const R = other(w.implementer);
   setStep(w, 'codereview');
   sys('toReviewer', { a: R });
-  const res = await runAgent(R, 'codeReviewer', P().codereview({ w }), { expect: 'findings', auto: true });
+  const res = await runAgent(R, 'codeReviewer', P().codereview({ w }), { expect: 'findings', auto: true, images: unseenImages(w, R) });
   if (!alive(tok, w, res)) return;
   w.findings = res.parsed.findings;
   save();
