@@ -27,6 +27,7 @@ button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px soli
 .st.on{background:var(--ink);color:var(--bg)}
 .st.done{color:var(--ink)}
 .st.done::before{content:"✓ ";}
+.st.skip{opacity:.45}
 .thread{flex:1 1 0;min-height:0;overflow-y:auto;scroll-behavior:smooth;display:flex;flex-direction:column}
 .col{max-width:760px;margin:0 auto;padding:24px 16px 32px;display:flex;flex-direction:column;gap:20px;width:100%;flex:1 0 auto}
 .msg{display:flex;gap:12px;animation:in .22s ease-out}
@@ -324,7 +325,7 @@ const I18N = {
   sk: {
     project: 'Projekt', projectFolder: 'Priečinok projektu',
     pathTitle: (p) => `${p} – kliknutím vyberieš iný priečinok (pravým klikom napíšeš cestu)`,
-    steps: ['Návrh', 'Posúdenie', 'Diskusia', 'Implementácia', 'Review', 'Opravy'], stepsAria: 'Fázy', healthAria: 'Stav nástrojov', langAria: 'Jazyk',
+    steps: ['Návrh', 'Posúdenie', 'Diskusia', 'Implementácia', 'Review', 'Opravy'], stepsAria: 'Fázy', skipped: 'Preskočené', healthAria: 'Stav nástrojov', langAria: 'Jazyk',
     newChat: 'Nový chat', history: 'História', files: 'Súbory a zmeny', reload: 'Obnoviť', noChanges: 'Žiadne nekomitnuté zmeny.', unchanged: 'Súbor nemá zmeny.', binary: 'Binárny súbor – diff sa nezobrazuje.', tooBig: 'Súbor je príliš veľký.', cut: 'Skrátené.', noGit: 'Priečinok nie je v gite, preto sa zmeny nezobrazujú.', emptyDir: 'Priečinok je prázdny.', terminal: 'Otvoriť Terminál v priečinku projektu', close: 'Zavrieť', today: 'Dnes', yesterday: 'Včera', older: 'Staršie', noChats: 'Zatiaľ žiadne chaty.',
     waiting: 'čaká na rozhodnutie', untitled: 'Chat bez názvu', del: 'Zmazať',
     delConfirm: (t) => `Zmazať chat „${t}“? Správy aj obrázky sa natrvalo odstránia.`,
@@ -376,7 +377,7 @@ const I18N = {
   en: {
     project: 'Project', projectFolder: 'Project folder',
     pathTitle: (p) => `${p} – click to choose another folder (right-click to type a path)`,
-    steps: ['Proposal', 'Review', 'Discussion', 'Implementation', 'Code review', 'Fixes'], stepsAria: 'Steps', healthAria: 'Tool status', langAria: 'Language',
+    steps: ['Proposal', 'Review', 'Discussion', 'Implementation', 'Code review', 'Fixes'], stepsAria: 'Steps', skipped: 'Skipped', healthAria: 'Tool status', langAria: 'Language',
     newChat: 'New chat', history: 'History', files: 'Files and changes', reload: 'Refresh', noChanges: 'No uncommitted changes.', unchanged: 'This file has no changes.', binary: 'Binary file – no diff shown.', tooBig: 'The file is too large.', cut: 'Truncated.', noGit: 'This folder is not in git, so changes are not shown.', emptyDir: 'The folder is empty.', terminal: 'Open Terminal in the project folder', close: 'Close', today: 'Today', yesterday: 'Yesterday', older: 'Older', noChats: 'No chats yet.',
     waiting: 'waiting for decision', untitled: 'Untitled chat', del: 'Delete',
     delConfirm: (t) => `Delete the chat "${t}"? Its messages and images will be permanently removed.`,
@@ -583,7 +584,8 @@ function renderSteps(wf) {
   const STEPS = T().steps;
   const i = wf.done ? STEPS.length : wf.step;
   const skip = wf.skip || [];
-  nav.innerHTML = STEPS.map((s, k) => (skip.includes(k) ? '' : `<span class="st${k < i ? ' done' : k === i ? ' on' : ''}"${k === i ? ' aria-current="step"' : ''}>${s}</span>`)).join('');
+  // Preskočené fázy ostávajú viditeľné, iba zašednuté a bez fajky.
+  nav.innerHTML = STEPS.map((s, k) => (skip.includes(k) ? `<span class="st skip" title="${esc(T().skipped)}" aria-label="${s} – ${esc(T().skipped)}">${s}</span>` : `<span class="st${k < i ? ' done' : k === i ? ' on' : ''}"${k === i ? ' aria-current="step"' : ''}>${s}</span>`)).join('');
   const on = nav.querySelector('.on');
   if (on && nav.scrollWidth > nav.clientWidth) on.scrollIntoView({ block: 'nearest', inline: 'center' });
 }

@@ -407,8 +407,8 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.eval(`document.querySelector('.imbtn').click()`);
     await waitFor((s) => idle(s) && s.messages.some((m) => m.ctype === 'offer'));
     await sleep(500);
-    const direct = await cdp.eval(`({ offer: document.querySelector('.offer button')?.textContent.trim(), steps: [...document.querySelectorAll('.st')].map(s => s.textContent).join(','), cards: document.querySelectorAll('.card:not(.donecard)').length, buttons: document.querySelectorAll('.next').length })`);
-    check(/^Skontrolovať (Codexom|Claudom)$/.test(direct.offer) && direct.steps === 'Návrh,Implementácia' && direct.cards === 0 && direct.buttons === 0, 'implementovať bez posúdenia, ponuka kontroly', JSON.stringify(direct));
+    const direct = await cdp.eval(`({ offer: document.querySelector('.offer button')?.textContent.trim(), steps: [...document.querySelectorAll('.st')].map(s => (s.classList.contains('skip') ? '-' : s.classList.contains('done') ? '+' : '?') + s.textContent).join(','), cards: document.querySelectorAll('.card:not(.donecard)').length, buttons: document.querySelectorAll('.next').length })`);
+    check(/^Skontrolovať (Codexom|Claudom)$/.test(direct.offer) && direct.steps === '+Návrh,-Posúdenie,-Diskusia,+Implementácia,-Review,-Opravy' && direct.cards === 0 && direct.buttons === 0, 'implementovať bez posúdenia, ponuka kontroly', JSON.stringify(direct));
     await shot(cdp, '14-ponuka-kontroly', { width: 1280, height: 900 });
     // Karta „Hotovo“: zmeny a komit.
     execFileSync('git', ['config', 'user.name', 't'], { cwd: PROJ });
@@ -434,7 +434,7 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.eval(`document.querySelector('.offer button').click()`);
     await waitFor((s) => idle(s) && s.messages.some((m) => m.role === 'codeReviewer'));
     await sleep(500);
-    check(await cdp.eval(`!document.querySelector('.offer button') && document.querySelectorAll('.st').length === 4`), 'po vyžiadaní kontroly tlačidlo zmizne a pribudnú fázy');
+    check(await cdp.eval(`!document.querySelector('.offer button') && [...document.querySelectorAll('.st')].map(s => s.classList.contains('skip') ? 1 : 0).join('') === '011000'`), 'po vyžiadaní kontroly tlačidlo zmizne a fázy kontroly ožijú');
 
     // Zoznam s nerovnomerným odsadením sa zobrazí celý.
     ctrl({ scenario: 'agree', say: '  - prvy\n- druhy\n- treti' });
