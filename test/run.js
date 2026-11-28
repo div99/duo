@@ -420,7 +420,7 @@ async function setProject() {
     await waitFor((s) => since(s, start).some((m) => m.role === 'discussion' && m.status === 'running'), 8000, 'diskusia beží');
     ctrl({ scenario: 'stuck', delay: 0 });
     await msg('Počkaj, zmena.', ['cx']);
-    // Prerušená diskusia: správa ide vybranému agentovi ako upravený návrh (nový postup).
+    // Prerušená diskusia: na správu odpovie vybraný agent, úloha sa dá dokončiť.
     const s = await waitFor((s) => idle(s) && since(s, start).filter((m) => m.kind === 'agent' && m.role === '' && m.status === 'done').length === 1 && since(s, start).some((m) => m.role === 'discussion') && s, 8000, 'odpoveď po prerušení');
     const ms = since(s, start);
     eq(ms.filter((m) => m.role === 'discussion').map((m) => m.status), ['stopped'], 'diskusia zastavená');
@@ -715,7 +715,7 @@ async function setProject() {
     eq(readJson('chats', s.chat + '.json').codexTotal.in, 62000, 'súčet relácie sa pamätá');
   });
 
-  // Nový chat v čistom git projekte až po výber programátora.
+  // Nový chat v čistom git projekte až po výber agenta.
   async function toImplement(name) {
     const proj = path.join(TMP, name);
     fs.mkdirSync(proj, { recursive: true });
@@ -741,7 +741,39 @@ async function setProject() {
     ctrl({ scenario: 'agree' });
   });
 
-  await test('Bez zmeny súborov sa kontrola nespustí; odpoveď spustí programovanie znova', async () => {
+  await test('Odpoveď v chate povie, či je to návrh, otázka alebo odpoveď', async () => {
+    for (const kind of ['question', 'answer', 'proposal', 'nezmysel', undefined]) {
+      ctrl({ scenario: 'agree', kind });
+      await post('/api/new');
+      const before = calls().length;
+      await msg('Úloha.', ['cl']);
+      const s = await waitFor(done(1), 8000, 'odpoveď');
+      const m = s.messages.find((x) => x.kind === 'agent');
+      eq(m.reply, ['question', 'answer', 'proposal'].includes(kind) ? kind : undefined, String(kind));
+      assert(!m.text.includes('```duo'), 'blok sa nezobrazuje');
+      eq(calls().slice(before).length, 1, 'bez opravnej výzvy');
+      assert(calls()[before].prompt.includes('"kind":"proposal|question|answer"'), 'výzva žiada druh');
+    }
+    ctrl({ scenario: 'agree' });
+  });
+
+  await test('Kontrolór dostane správu agenta; „Hotovo“ povie, či sa kontrolovalo', async () => {
+    ctrl({ scenario: 'agree' });
+    const r = await toDone('sprava1');
+    eq([r.done.params.review, r.done.params.unconfirmed], ['none', undefined], 'zatiaľ bez kontroly');
+    const before = calls().length;
+    await decide({ id: lastCard(r.s, 'offer').id, value: 'check' });
+    let s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'otázka');
+    const cr = calls().slice(before).find((c) => c.role === 'codereview').prompt;
+    assert(cr.includes('Záverečná správa agenta') && cr.includes('Testy: 3 z 3 prešli.'), 'správa z implementácie');
+    await decide({ id: lastCard(s, 'question').id, value: '0' });
+    s = await waitFor((s) => idle(s) && s.wf.done && s, 8000, 'hotovo');
+    const rc = calls().slice(before).find((c) => c.role === 'recheck').prompt;
+    assert(rc.includes('Záverečná správa agenta') && rc.includes('Opravené F1.'), 'správa z opráv');
+    eq(s.messages.filter((m) => m.key === 'done').pop().params.review, 'done', 'skontrolované');
+  });
+
+  await test('Bez zmeny súborov sa kontrola nespustí; odpoveď spustí úlohu znova', async () => {
     ctrl({ scenario: 'nochange' });
     let s = await toImplement('nic1');
     const before = calls().length;
@@ -753,7 +785,7 @@ async function setProject() {
     s = await waitFor((s) => idle(s) && s.wf.step === 5 && lastCard(s, 'question') && s, 8000, 'otázky po kontrole');
     const cs = calls().slice(before);
     eq(cs.map((c) => `${c.role}:${c.write}`), ['implement:true', 'codereview:false', 'triage:false'], 'poradie');
-    assert(cs[0].prompt.includes('ODPOVED: obnov ich') && cs[1].prompt.includes('ODPOVED: obnov ich'), 'odpoveď dostane programátor aj kontrolór');
+    assert(cs[0].prompt.includes('ODPOVED: obnov ich') && cs[1].prompt.includes('ODPOVED: obnov ich'), 'odpoveď dostane agent aj kontrolór');
     const qs = s.messages.filter((m) => m.ctype === 'question');
     eq(qs.map((q) => q.fids), [['F1', 'F2'], ['F3']], 'rovnaká otázka iba raz');
     await decide({ id: qs[0].id, value: '0' });
@@ -943,7 +975,7 @@ async function setProject() {
     let s = await waitFor(done(1), 8000, 'návrh');
     await post('/api/implement', { id: s.messages.find((m) => m.kind === 'agent').id });
     s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'hotovo');
-    eq(s.messages.filter((m) => m.key === 'done').pop().params, { fresh: true, pending: true }, 'bez súborov');
+    eq(s.messages.filter((m) => m.key === 'done').pop().params, { fresh: true, pending: true, review: 'none' }, 'bez súborov');
   });
 
   // Nový chat v git projekte s priamou implementáciou až po „Hotovo“.
@@ -1009,32 +1041,17 @@ async function setProject() {
     eq((await state()).messages.find((m) => m.id === n.done.id).params.commit.pushed, undefined, 'iba komit');
   });
 
-  await test('Poznámka pri výbere programátora ide do výziev', async () => {
-    ctrl({ scenario: 'agree' });
-    await post('/api/new');
-    await msg('Úloha.', ['cl']);
-    await waitFor(done(1), 8000, 'návrh');
-    await reviewBy('cx');
-    const s = await waitFor((s) => idle(s) && lastCard(s, 'decision') && s, 8000, 'karta');
-    const before = calls().length;
-    await decide({ id: lastCard(s, 'decision').id, value: 'cl', note: 'POZNAMKA-ZAOKRUHLI' });
-    await waitFor((s) => idle(s) && lastCard(s, 'question'), 8000, 'otázka');
-    const cs = calls().slice(before);
-    assert(['implement', 'codereview'].every((role) => cs.find((c) => c.role === role).prompt.includes('POZNAMKA-ZAOKRUHLI')), 'programátor aj kontrolór');
-    eq((await state()).messages.find((m) => m.id === lastCard(s, 'decision').id).note, 'POZNAMKA-ZAOKRUHLI', 'karta si ju pamätá');
-  });
-
-  // ---------- otázka programátora, pokračovanie, poznámky, testy, vrátenie ----------
+  // ---------- otázka agenta, pokračovanie, správy, vrátenie ----------
   const donePill = (s) => s.messages.filter((m) => m.key === 'done').pop();
   const read = (p) => fs.readFileSync(p, 'utf8');
 
-  await test('Otázka programátora sa nestratí, aj keď popritom niečo zmenil', async () => {
+  await test('Otázka agenta sa nestratí, aj keď popritom niečo zmenil', async () => {
     ctrl({ scenario: 'ask' });
     let s = await toImplement('otazka1');
     const before = calls().length;
     // toImplement čaká na kartu „bez zmien“; tu sa zmenil súbor, preto čakáme na otázku.
     const card = lastCard(s, 'blocked');
-    eq([card.question, card.options.map((o) => o.label), s.wf.noteable, s.wf.resumable], ['Ktorý formát?', ['CSV', 'JSON'], true, false], 'karta s otázkou');
+    eq([card.question, card.options.map((o) => o.label), s.wf.resumable], ['Ktorý formát?', ['CSV', 'JSON'], false], 'karta s otázkou');
     assert(!s.messages.some((m) => m.role === 'codeReviewer' || m.key === 'done'), 'postup nepokračuje bez odpovede');
     eq((await decide({ id: card.id, value: 'own', text: ' ' })).status, 409, 'prázdna odpoveď');
     eq((await decide({ id: card.id, value: 'own', text: 'ODPOVED: CSV' })).status, 200, 'odpoveď');
@@ -1058,14 +1075,16 @@ async function setProject() {
     await decide({ id: lastCard(s, 'blocked').id, value: 'end' });
     s = await waitFor((s) => idle(s) && s.wf.done && s, 8000, 'ukončené s kartou Hotovo');
     assert(donePill(s).params.files.length === 1 && donePill(s).params.undo, 'zmeny sa dajú komitnúť alebo vrátiť');
+    eq(donePill(s).params.review, 'pending', 'kontrola sa nedokončila');
   });
 
-  await test('Programátor bez bloku so stavom: jedna opravná výzva, potom sa pokračuje', async () => {
+  await test('Agent bez bloku so stavom: jedna opravná výzva, potom sa pokračuje', async () => {
     ctrl({ scenario: 'noblock' });
     const before = calls().length;
     const r = await toDone('bezbloku');
     eq(calls().slice(before).map((c) => c.role), ['author', 'implement', 'repair'], 'poradie');
     eq(r.s.messages.find((m) => m.role === 'implementing').invalid, false, 'bez chyby');
+    eq(r.done.params.unconfirmed, true, 'karta prizná nepotvrdené dokončenie');
   });
 
   await test('Zastavený postup sa dá dokončiť a vidí zmeny z oboch pokusov', async () => {
@@ -1092,31 +1111,34 @@ async function setProject() {
     eq((await post('/api/resume')).status, 200, 'pokračovať');
     eq((await post('/api/resume')).status, 409, 'druhýkrát nie');
     s = await waitFor((s) => idle(s) && lastCard(s, 'offer') && s, 8000, 'hotovo');
-    assert(calls()[before].write && calls()[before].prompt.includes('už raz bežal'), 'programátor vie, že pokračuje');
+    assert(calls()[before].write && calls()[before].prompt.includes('už raz bežal'), 'agent vie, že pokračuje');
     eq(donePill(s).params.files.map((f) => f.path).sort(), ['druhy.txt', 'prvy.txt'], 'súbory z oboch pokusov');
     assert(s.messages.some((m) => m.key === 'resumed'), 'hlásenie');
     eq((await post('/api/resume')).status, 409, 'hotový postup');
   });
 
-  await test('Zastavené posúdenie pokračuje; pridaná správa ide do zadania', async () => {
+  await test('Správa napísaná počas úlohy patrí k nej; zastavené posúdenie pokračuje', async () => {
     ctrl({ scenario: 'agree', delay: 800 });
     await post('/api/new');
     await msg('Úloha.', ['cl']);
     await waitFor(done(1), 8000, 'návrh');
-    eq((await post('/api/message', { text: 'x', to: [], note: true })).status, 409, 'bez postupu sa nedá');
     await reviewBy('cx');
     await waitFor((s) => s.busy.cx, 4000, 'posudzuje');
     await post('/api/stop');
     await waitFor((s) => idle(s) && s.wf.resumable, 4000, 'zastavené');
     ctrl({ scenario: 'agree' });
+    let n0 = calls().length;
+    await msg('POZNAMKA-PRED', ['cl']);
+    let st = await waitFor((s) => idle(s) && calls().length > n0 && s.messages[s.messages.length - 1].status === 'done' && s, 8000, 'odpoveď');
+    eq([calls()[n0].role, calls()[n0].write, st.messages[st.messages.length - 1].reply, st.wf.resumable], ['free', false, 'answer', true], 'agent odpovie, úloha ostáva zastavená');
     const before = calls().length;
-    eq((await post('/api/message', { text: 'POZNAMKA-PRED', to: ['cl'], note: true })).status, 200, 'poznámka');
-    eq(calls().length, before, 'poznámka nevolá agenta');
     await post('/api/resume');
     let s = await waitFor((s) => idle(s) && lastCard(s, 'decision') && s, 8000, 'karta rozhodnutia');
     assert(calls()[before].role === 'review' && calls()[before].prompt.includes('POZNAMKA-PRED'), 'posudzovateľ ju vidí');
-    eq((await post('/api/message', { text: 'POZNAMKA-KARTA', to: [], note: true })).status, 200, 'počas karty');
-    eq(lastCard(await state(), 'decision').picked, null, 'karta ostáva platná');
+    n0 = calls().length;
+    await msg('POZNAMKA-KARTA', ['cx']);
+    st = await waitFor((s) => idle(s) && calls().length > n0 && s.messages[s.messages.length - 1].status === 'done' && s, 8000, 'odpoveď počas karty');
+    eq([calls()[n0].role, lastCard(st, 'decision').picked], ['free', null], 'karta ostáva platná');
     const n = calls().length;
     await decide({ id: lastCard(s, 'decision').id, value: 'cl' });
     s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'otázka');
@@ -1126,6 +1148,7 @@ async function setProject() {
     const roles = calls().slice(n).map((c) => `${c.role}:${c.write}`);
     eq(roles, ['implement:true', 'codereview:false', 'triage:false', 'fix:true', 'recheck:false'], 'po opravách jedna kontrola');
     assert(calls().slice(n).find((c) => c.role === 'fix').prompt.includes('POZNAMKA-KARTA'), 'aj opravy');
+    assert(calls().slice(n).find((c) => c.role === 'implement').prompt.includes('Otázky a bežný rozhovor nie sú pokyny'), 'otázky nie sú pokyny');
   });
 
   await test('Neopravený a preskočený závažný nález sa ukáže na „Hotovo“', async () => {
@@ -1137,7 +1160,9 @@ async function setProject() {
       let s = await waitFor((s) => idle(s) && lastCard(s, 'question') && s, 8000, 'otázka');
       await decide({ id: lastCard(s, 'question').id, value: '0' });
       s = await waitFor((s) => idle(s) && s.wf.done && s, 8000, 'hotovo');
-      eq(donePill(s).params.open.map((o) => `${o.id}:${o.why}:${o.severity}`), ['F1:unfixed:high'], scenario);
+      const left = scenario === 'nofix' ? ['F1:unfixed:high', 'F3:nochange:medium'] : ['F1:unfixed:high'];
+      eq(donePill(s).params.open.map((o) => `${o.id}:${o.why}:${o.severity}`), left, scenario);
+      eq(donePill(s).params.review, 'done', scenario + ' skontrolované');
       eq(calls().slice(before).some((c) => c.role === 'recheck'), calledRecheck, scenario + ' kontrola opráv');
     }
     // Preskočený závažný nález nezmizne potichu.

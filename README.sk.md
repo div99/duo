@@ -2,12 +2,12 @@
 
 [English](README.md) | **Slovensky**
 
-**Jeden chat pre Claude Code aj Codex.** Jeden agent navrhne riešenie, druhý ho posúdi a ty rozhodneš. Potom jeden programuje a druhý po ňom skontroluje kód.
+**Jeden chat pre Claude Code aj Codex.** Jeden agent navrhne riešenie, druhý ho posúdi a ty rozhodneš. Potom jeden zmeny urobí a druhý ich skontroluje.
 
 ![Diskusia a rozhodnutie](docs/sk-decision-desktop-light.png)
 
 <p>
-  <img src="docs/sk-question-desktop-dark.png" width="64%" alt="Tmavý režim – otázka od implementujúceho agenta">
+  <img src="docs/sk-question-desktop-dark.png" width="64%" alt="Tmavý režim – otázka od agenta">
   <img src="docs/sk-done-mobile-light.png" width="26%" alt="Zobrazenie na mobile">
 </p>
 
@@ -42,19 +42,18 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 
 1. **Vyber projekt** – klikni na cestu hore.
 2. **Napíš, čo chceš** – jednému agentovi alebo obom. Je to obyčajný chat.
-3. **Implementuj, alebo daj posúdiť** – pod odpoveďou sú dve tlačidlá. **Implementovať** návrh rovno naprogramuje a kontrolu kódu si potom môžeš vyžiadať. **Dať posúdiť** ho pošle druhému agentovi a pokračuje sa takto:
+3. **Implementuj, alebo daj posúdiť** – pod návrhom sú dve tlačidlá (ak sa agent pýta, odpovedz mu správou). **Implementovať** návrh rovno zrealizuje a kontrolu kódu si potom môžeš vyžiadať. **Dať posúdiť** ho pošle druhému agentovi a pokračuje sa takto:
 4. **Rozhodni** – o sporných bodoch agenti najviac 3 kolá diskutujú. Ak sa nezhodnú, vyberieš ty alebo napíšeš vlastné riešenie.
-5. **Vyber, kto bude programovať** – druhý skontroluje zmeny. Chyby sa opravia a opravy sa ešte raz overia. Ak sa programátor niečo opýta, DUO počká na tvoju odpoveď. Ak nezmení žiadny súbor, môžeš mu odpovedať a programovanie sa spustí znova.
-6. **Komitni alebo vráť** – na konci si zmeny pozrieš a komitneš ich priamo z DUO (s pushom alebo bez neho), alebo ich vrátiš. Uvidíš tu aj nálezy, ktoré ostali otvorené.
+5. **Vyber, kto to urobí** – druhý zmeny skontroluje. Chyby sa opravia a opravy sa ešte raz overia. Ak sa agent niečo opýta, DUO počká na tvoju odpoveď. Ak nezmení žiadny súbor, môžeš mu odpovedať a skúsi to znova.
+6. **Komitni alebo vráť** – na konci si zmeny pozrieš a komitneš ich priamo z DUO (s pushom alebo bez neho), alebo ich vrátiš. Karta povie, či kód niekto skontroloval, a ukáže nálezy, ktoré ostali otvorené.
 
-Pri výbere programátora mu môžeš pripísať poznámku. Po **Hotovo** začnú agenti ďalšiu správu s čistou pamäťou, aby sa šetrili tokeny; na karte sa to dá vypnúť.
+Čo napíšeš počas rozbehnutej úlohy, dostanú aj agenti v jej ďalších krokoch. Po **Hotovo** začnú agenti ďalšiu správu s čistou pamäťou, aby sa šetrili tokeny; na karte sa to dá vypnúť.
 
 ## Čo sa hodí vedieť
 
-- **Právo meniť súbory dáva DUO iba tomu, kto programuje,** a iba počas programovania a opráv. Ak máš v nastaveniach Claude Code alebo v projekte vlastné povolenia, platia navyše.
+- **Právo meniť súbory dáva DUO iba tomu, kto úlohu robí,** a iba počas práce a opráv. Ak máš v nastaveniach Claude Code alebo v projekte vlastné povolenia, platia navyše.
 - **Projekt maj v gite,** nech si zmeny vieš skontrolovať a vrátiť.
-- **Zastaviť** sa dá kedykoľvek. Správa počas automatického kroku ho tiež zastaví. Zastavený postup dokončíš tlačidlom **Pokračovať**.
-- **Doplnenie zadania:** keď DUO čaká alebo je postup zastavený, zaškrtni políčko nad písaním. Správu dostanú agenti v ďalších krokoch.
+- **Zastaviť** sa dá kedykoľvek. Správa počas automatického kroku ho tiež zastaví. Zastavenú úlohu dokončíš tlačidlom **Pokračovať**, novú začneš cez **+**.
 - **Tichý agent:** ak sa 10 minút neozve, vyberieš, či počkať, alebo ho zastaviť.
 - **Vrátiť zmeny** funguje v gite, kým ich nekomitneš a kým sa súbory odvtedy nezmenili. Súbory, ktoré git ignoruje, sa nezálohujú.
 - **História:** tlačidlo **+** začne nový chat a starý ostane uložený. Nájdeš ho pod hodinami vľavo hore, kde ho môžeš aj zmazať.

@@ -172,7 +172,8 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.eval(`[...document.querySelectorAll('.card')].pop().querySelector('button[data-v="cl"]').click()`);
     await waitFor((s) => card(s, 'question') && idle(s));
     await sleep(300);
-    check(await cdp.eval(`[...document.querySelectorAll('.card button.pick')].some(b => b.textContent.includes('Implementuje Claude'))`), 'vybraná voľba je plná');
+    check(await cdp.eval(`[...document.querySelectorAll('.card button.pick')].some(b => b.textContent.trim() === 'Claude')`), 'vybraná voľba je plná');
+    check(await cdp.eval(`(() => { const c = [...document.querySelectorAll('.card')].find(x => x.textContent.includes('Kto to urobí?')); return !!c && !c.querySelector('input') && [...c.querySelectorAll('button')].map(b => b.textContent.trim()).join('|') === 'Claude|Codex'; })()`), 'karta výberu: iba dve tlačidlá s menami');
     check(await cdp.eval(`[...document.querySelectorAll('.st')].map(s => s.className).join(',') === 'st done,st done,st done,st done,st done,st on'`), 'fázy: Opravy aktuálna', await cdp.eval(`[...document.querySelectorAll('.st')].map(s => s.className + ':' + s.textContent).join(' | ')`));
     await shot(cdp, '05-otazka-desktop-light', { width: 1280, height: 900 });
     await shot(cdp, '05-otazka-desktop-dark', { width: 1280, height: 900, dark: true });
@@ -384,7 +385,7 @@ async function shot(cdp, name, { width, height, dark }) {
     await shot(cdp, '12-panel-mobil', { width: 390, height: 844 });
     await cdp.eval(`document.getElementById('filesClose').click()`);
 
-    // Programátor nič nezmenil: karta s odpoveďou.
+    // Agent nič nezmenil: karta s odpoveďou.
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
     ctrl({ scenario: 'nochange' });
     execFileSync('git', ['add', '-A'], { cwd: PROJ });
@@ -461,7 +462,7 @@ async function shot(cdp, name, { width, height, dark }) {
 
     check(await cdp.eval(`!document.querySelector('.offer button') && [...document.querySelectorAll('.st')].map(s => s.classList.contains('skip') ? 1 : 0).join('') === '011000'`), 'po vyžiadaní kontroly tlačidlo zmizne a fázy kontroly ožijú');
 
-    // Otázka programátora, zastavenie a pokračovanie, poznámka a vrátenie zmien.
+    // Otázka agenta, zastavenie a pokračovanie, poznámka a vrátenie zmien.
     const newTask = async (text) => {
       await cdp.eval(`document.getElementById('new').click()`);
       await sleep(500);
@@ -479,13 +480,8 @@ async function shot(cdp, name, { width, height, dark }) {
     await waitFor((s) => idle(s) && s.messages.some((m) => m.ctype === 'blocked'));
     await sleep(500);
     const bl = await cdp.eval(`(() => { const c = [...document.querySelectorAll('.card')].pop(); return { text: c.querySelector('p').textContent, btns: [...c.querySelectorAll('.btns button')].map(b => b.textContent).join('|'), bar: document.getElementById('flowbar').textContent, resume: !!document.getElementById('resume') }; })()`);
-    check(bl.text.includes('sa pýta') && bl.btns === 'CSV|JSON|Ukončiť postup' && bl.bar === 'Pridať správu k zadaniu postupu' && !bl.resume, 'otázka programátora: karta a lišta s poznámkou', JSON.stringify(bl));
+    check(bl.text.includes('sa pýta') && bl.btns === 'CSV|JSON|Ukončiť postup' && bl.bar === '' && !bl.resume, 'otázka agenta: karta bez lišty', JSON.stringify(bl));
     await shot(cdp, '17-otazka-programatora', { width: 1280, height: 900 });
-    // Poznámka cez zaškrtnutie.
-    await cdp.eval(`(() => { document.getElementById('noteChk').click(); const t = document.getElementById('ta'); t.value = 'Moja poznámka'; t.dispatchEvent(new Event('input')); document.getElementById('send').click(); })()`);
-    await sleep(600);
-    const nt = await cdp.eval(`({ to: [...document.querySelectorAll('.msg.me .to')].pop().textContent, checked: document.getElementById('noteChk').checked })`);
-    check(nt.to === '→ k zadaniu postupu' && !nt.checked && idle(await state()), 'poznámka sa pridá k postupu bez volania agenta', JSON.stringify(nt));
     ctrl({ scenario: 'agree', delay: 900 });
     await cdp.eval(`[...document.querySelectorAll('.card')].pop().querySelector('button[data-v="0"]').click()`);
     await waitFor((s) => s.busy.cl || s.busy.cx);
@@ -502,6 +498,7 @@ async function shot(cdp, name, { width, height, dark }) {
     await waitFor((s) => idle(s) && s.wf.done);
     await sleep(700);
     check(await cdp.eval(`document.getElementById('flowbar').hidden`), 'po pokračovaní sa lišta skryje');
+    check(await cdp.eval(`[...document.querySelectorAll('.donecard')].pop().textContent.includes('Kód neskontroloval druhý agent.')`), 'Hotovo: priznáva, že kód nikto neskontroloval');
     // Kontrola kódu a otvorený nález.
     ctrl({ scenario: 'unfixed' });
     await cdp.eval(`document.querySelector('.offer button').click()`);
@@ -519,6 +516,15 @@ async function shot(cdp, name, { width, height, dark }) {
     await sleep(1200);
     const un = await cdp.eval(`(() => { const c = [...document.querySelectorAll('.donecard')].pop(); return c.querySelector('.dh').textContent; })()`);
     check(un.includes('Zmeny vrátené') && implFile() === implBefore, 'Vrátiť zmeny: súbor je ako pred úlohou', un);
+    // Pod otázkou agenta tlačidlá nie sú.
+    for (const [kind, count] of [['question', 0], ['answer', 0], ['proposal', 1]]) {
+      ctrl({ scenario: 'agree', kind });
+      await newTask('Druh odpovede ' + kind);
+      const n = await cdp.eval(`document.querySelectorAll('.next').length`);
+      check(n === count, `tlačidlá pod odpoveďou: ${kind}`, String(n));
+    }
+    check(await cdp.eval(`!document.querySelector('.txt').textContent.includes('kind')`), 'blok s druhom sa nezobrazuje');
+
     // Zoznam s nerovnomerným odsadením sa zobrazí celý.
     ctrl({ scenario: 'agree', say: '  - prvy\n- druhy\n- treti' });
     await cdp.eval(`document.getElementById('new').click()`);

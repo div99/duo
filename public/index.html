@@ -144,19 +144,15 @@ textarea:focus-visible{outline:none}
 .donecard .dh:last-child,.donecard .note:last-child{margin-bottom:0}
 .flowbar{max-width:760px;margin:0 auto 8px;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:13px;color:var(--mute)}
 .flowbar[hidden]{display:none}
-.flowbar label{display:flex;gap:8px;align-items:center;cursor:pointer}
-.flowbar input{width:16px;height:16px;margin:0;flex:none;accent-color:var(--ink)}
 .flowbar button,.idle button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:6px 14px;min-height:36px;transition:border-color .15s}
 .flowbar button:hover,.idle button:hover{border-color:var(--ink)}
 .flowbar button.pri{background:var(--ink);border-color:var(--ink);color:var(--bg)}
 .flowbar button:disabled{opacity:.5;cursor:default}
 .idle{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px;font-size:14px;border:1px solid var(--line);border-radius:10px;padding:8px 12px;background:var(--side)}
 .idle span{margin-right:auto}
+.donecard .note.warn{color:var(--no)}
 .donecard .open{margin:0 0 10px}
 .donecard .open>b{display:block;font-size:13px;margin-bottom:6px}
-.notein{width:100%;font-family:inherit;font-size:16px;border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-top:10px;background:var(--bg);color:var(--ink);outline:none;transition:border-color .15s}
-.notein:focus,.notein:focus-visible{outline:none;border-color:var(--mute)}
-.notein:disabled{color:var(--mute)}
 .rvbtn,.imbtn{display:inline-flex;align-items:center;gap:8px;border:1px solid var(--line);background:var(--bg);border-radius:99px;padding:4px 14px 4px 4px;font-size:13px;min-height:32px;animation:in .22s;transition:border-color .15s}
 .rvbtn:hover,.imbtn:hover{border-color:var(--ink)}
 .rvbtn:disabled,.imbtn:disabled{opacity:.5;cursor:default}
@@ -356,24 +352,25 @@ const I18N = {
     intro: 'Vyber agenta ikonou dole a napíš, čo chceš urobiť.', notFound: 'nenájdené', working: 'pracuje',
     stepsLabel: (n) => `${n} ${plSk(n, 'krok', 'kroky', 'krokov')} · zobraziť`,
     stop: 'Zastaviť', stoppedNote: 'Zastavené.', invalidNote: 'Odpoveď nemala platný výsledok. Automatický postup sa zastavil.',
-    stoppedFlow: 'Postup sa zastavil.', resume: 'Pokračovať', noteToggle: 'Pridať správu k zadaniu postupu', noteTo: 'k zadaniu postupu',
+    stoppedFlow: 'Postup sa zastavil.', resume: 'Pokračovať',
     idleText: (n) => `Agent sa ${n} min. neozval.`, wait: 'Počkať', nIdle: (a) => `${N[a]} sa dlho neozval`, endFlow: 'Ukončiť postup',
-    noFindings: 'Bez nálezov.', openTitle: 'Otvorené nálezy', openWhy: { skipped: 'preskočené', unfixed: 'neopravené' },
+    noFindings: 'Bez nálezov.', openTitle: 'Otvorené nálezy', openWhy: { skipped: 'preskočené', unfixed: 'neopravené', nochange: 'nič sa nezmenilo' },
+    review: { none: 'Kód neskontroloval druhý agent.', pending: 'Kontrola kódu sa nedokončila.', clean: 'Kontrola kódu: bez nálezov.', done: 'Kód skontroloval druhý agent.' }, unconfirmed: 'Agent nepotvrdil, že prácu dokončil.',
     undo: 'Vrátiť zmeny', undoConfirm: (f) => `Vrátiť tieto súbory do stavu pred úlohou?\n\n${f}`, undone: 'Zmeny vrátené', undoKept: (f) => `Ponechané bez zmeny: ${f}`,
     reviewBtn: (r) => (r === 'cx' ? 'Dať posúdiť Codexu' : 'Dať posúdiť Claudovi'), implementBtn: 'Implementovať',
     checkBtn: (r) => (r === 'cx' ? 'Skontrolovať Codexom' : 'Skontrolovať Claudom'),
     nFiles: (n) => `${n} ${plSk(n, 'súbor', 'súbory', 'súborov')}`, showChanges: 'Zobraziť zmeny', commitOpen: 'Komitnúť…', commit: 'Komitnúť', cancel: 'Zrušiť', commitLabel: 'Správa komitu',
     preNote: 'Niektoré z týchto súborov mali nekomitnuté zmeny už predtým – komitnú sa aj tie.', committed: 'Komitnuté',
     commitPush: 'Komitnúť a pushnúť', push: 'Pushnúť', pushNote: (x) => `Push pošle všetky nepushnuté komity vetvy na ${x.name} · ${x.url}`, pushed: (n) => `pushnuté na ${n}`, pushFailed: 'Push sa nepodaril.',
-    freshLabel: 'Ďalšia správa začne s čistou pamäťou agentov (šetrí tokeny)', noteHint: 'Poznámka pre programátora (nepovinné)…',
+    freshLabel: 'Ďalšia správa začne s čistou pamäťou agentov (šetrí tokeny)',
     nWaiting: 'DUO čaká na tvoje rozhodnutie', nDone: 'Hotovo', nReply: (a) => `${N[a]} odpovedal`, nError: (a) => `${N[a]} skončil s chybou`,
     copy: 'Kopírovať', copied: 'Skopírované', removeImage: 'Odstrániť obrázok', image: 'Obrázok',
     tok: (i, o) => `vstup ${i} · výstup ${o}`, tokTitle: (i, c, o) => `Spotrebované tokeny: vstup ${i} (z toho z cache ${c}), výstup ${o}`,
-    noChange: (a) => `${N[a]} nezmenil žiadny súbor.`, unchangedHint: 'Odpovedz mu a programovanie sa spustí znova.', replyHint: 'Napíš odpoveď…', reviewAnyway: 'Skontrolovať aj tak', endNoChange: 'Ukončiť bez zmien',
+    noChange: (a) => `${N[a]} nezmenil žiadny súbor.`, unchangedHint: 'Odpovedz mu a skúsi to znova.', replyHint: 'Napíš odpoveď…', reviewAnyway: 'Skontrolovať aj tak', endNoChange: 'Ukončiť bez zmien',
     asks: (a) => `${N[a]} sa pýta:`, ownAnswer: 'Alebo odpovedz vlastnými slovami…', ownDecision: 'Alebo napíš vlastné rozhodnutie…',
     summary: (n) => `Po 3 kolách ${plSk(n, 'zostal', 'zostali', 'zostalo')} ${n} ${plSk(n, 'bod', 'body', 'bodov')} bez zhody.`, decide: 'Rozhodni:', point: 'Bod',
     asAgent: (a) => (a === 'cl' ? 'Podľa Clauda' : 'Podľa Codexu'),
-    whoImplements: 'Kto bude implementovať?', implements: (a) => `Implementuje ${N[a]}`,
+    whoImplements: 'Kto to urobí?',
     lightMode: 'Svetlý režim', darkMode: 'Tmavý režim', toLight: 'Prepnúť na svetlý režim', toDark: 'Prepnúť na tmavý režim',
     role: { author: 'Autor', reviewer: 'Posudzovateľ', discussion: 'Diskusia', implementing: 'Implementuje', codeReviewer: 'Code reviewer', triaging: 'Posudzuje nálezy', fixing: 'Opravuje', rechecking: 'Kontrola opráv' },
     act: { working: 'Pracuje…', reading: 'Číta súbor…', searching: 'Hľadá v projekte…', running: 'Spúšťa príkaz…', testing: 'Spúšťa testy…', editing: 'Upravuje súbor…', creating: 'Vytvára súbor…', readingWeb: 'Číta stránku…', searchingWeb: 'Hľadá na webe…', planning: 'Plánuje kroky…', delegating: 'Deleguje úlohu…', fixingFormat: 'Opravuje formát odpovede…' },
@@ -398,7 +395,7 @@ const I18N = {
       decisionInvalid: 'Rozhodnutie už neplatí.', invalidChoice: 'Neplatná voľba.', cannotReview: 'Túto odpoveď sa nedá posúdiť.', missingText: 'Chýba text alebo príjemca.',
       pickerOpen: 'Okno na výber priečinka je už otvorené.', pickerMacOnly: 'Výber priečinka funguje iba na macOS.', pickerFail: 'Okno na výber priečinka sa nepodarilo otvoriť.',
       folderMissing: 'Priečinok neexistuje.', notFolder: 'Toto nie je priečinok.', noServer: 'Server neodpovedá.',
-      nothingToResume: 'Nie je v čom pokračovať.', noteUnavailable: 'Teraz sa nedá nič pridať k postupu.', nothingToUndo: 'Nie je čo vrátiť.', undoMissing: 'Záloha na vrátenie už neexistuje.', undoHead: 'Od úlohy pribudol alebo sa zmenil komit, zmeny sa nedajú bezpečne vrátiť.', undoChanged: 'Tieto súbory sa po úlohe zmenili, preto sa nič nevrátilo:', undoFail: 'Zmeny sa nepodarilo vrátiť.',
+      nothingToResume: 'Nie je v čom pokračovať.', nothingToUndo: 'Nie je čo vrátiť.', undoMissing: 'Záloha na vrátenie už neexistuje.', undoHead: 'Od úlohy pribudol alebo sa zmenil komit, zmeny sa nedajú bezpečne vrátiť.', undoChanged: 'Tieto súbory sa po úlohe zmenili, preto sa nič nevrátilo:', undoFail: 'Zmeny sa nepodarilo vrátiť.',
       switching: 'Práve sa prepína chat, skús to znova.', nothingToCommit: 'V týchto súboroch nie je čo komitnúť.', nothingToPush: 'Nie je čo pushnúť.', commitNoMessage: 'Chýba správa komitu.', commitBusy: 'Počkaj, kým agent skončí.', commitFail: 'Komit sa nepodaril.', terminalMacOnly: 'Otvorenie Terminálu funguje iba na macOS.', terminalFail: 'Terminál sa nepodarilo otvoriť.', chatMissing: 'Chat sa nenašiel.',
       imageType: 'Podporované sú obrázky PNG, JPG, GIF a WebP.', imageTooBig: 'Obrázok je väčší ako 10 MB.',
     },
@@ -416,24 +413,25 @@ const I18N = {
     intro: 'Pick an agent with the icon below and write what you want to do.', notFound: 'not found', working: 'working',
     stepsLabel: (n) => `${n} ${plEn(n, 'step', 'steps')} · show`,
     stop: 'Stop', stoppedNote: 'Stopped.', invalidNote: 'The answer had no valid result. The automatic workflow stopped.',
-    stoppedFlow: 'The workflow stopped.', resume: 'Continue', noteToggle: 'Add the message to the workflow task', noteTo: 'to the workflow task',
+    stoppedFlow: 'The workflow stopped.', resume: 'Continue',
     idleText: (n) => `No activity from the agent for ${n} min.`, wait: 'Wait', nIdle: (a) => `${N[a]} has been silent for a while`, endFlow: 'End the workflow',
-    noFindings: 'No findings.', openTitle: 'Open findings', openWhy: { skipped: 'skipped', unfixed: 'not fixed' },
+    noFindings: 'No findings.', openTitle: 'Open findings', openWhy: { skipped: 'skipped', unfixed: 'not fixed', nochange: 'nothing changed' },
+    review: { none: 'The code was not checked by the other agent.', pending: 'The code check did not finish.', clean: 'Code check: no findings.', done: 'The other agent checked the code.' }, unconfirmed: 'The agent did not confirm that the work is finished.',
     undo: 'Revert changes', undoConfirm: (f) => `Revert these files to their state before the task?\n\n${f}`, undone: 'Changes reverted', undoKept: (f) => `Left unchanged: ${f}`,
     reviewBtn: (r) => `Ask ${N[r]} to review`, implementBtn: 'Implement',
     checkBtn: (r) => `Ask ${N[r]} to check the code`,
     nFiles: (n) => `${n} ${plEn(n, 'file', 'files')}`, showChanges: 'Show changes', commitOpen: 'Commit…', commit: 'Commit', cancel: 'Cancel', commitLabel: 'Commit message',
     preNote: 'Some of these files had uncommitted changes before – those get committed too.', committed: 'Committed',
     commitPush: 'Commit and push', push: 'Push', pushNote: (x) => `Push sends all unpushed commits of the branch to ${x.name} · ${x.url}`, pushed: (n) => `pushed to ${n}`, pushFailed: 'The push failed.',
-    freshLabel: 'The next message starts with a clean agent memory (saves tokens)', noteHint: 'A note for the implementer (optional)…',
+    freshLabel: 'The next message starts with a clean agent memory (saves tokens)',
     nWaiting: 'DUO is waiting for your decision', nDone: 'Done', nReply: (a) => `${N[a]} replied`, nError: (a) => `${N[a]} ended with an error`,
     copy: 'Copy', copied: 'Copied', removeImage: 'Remove image', image: 'Image',
     tok: (i, o) => `in ${i} · out ${o}`, tokTitle: (i, c, o) => `Tokens used: input ${i} (${c} from cache), output ${o}`,
-    noChange: (a) => `${N[a]} did not change any file.`, unchangedHint: 'Reply and the implementation will run again.', replyHint: 'Write your reply…', reviewAnyway: 'Review anyway', endNoChange: 'End without changes',
+    noChange: (a) => `${N[a]} did not change any file.`, unchangedHint: 'Reply and it will try again.', replyHint: 'Write your reply…', reviewAnyway: 'Review anyway', endNoChange: 'End without changes',
     asks: (a) => `${N[a]} asks:`, ownAnswer: 'Or answer in your own words…', ownDecision: 'Or write your own decision…',
     summary: (n) => `After 3 rounds, ${n} ${plEn(n, 'point is', 'points are')} still disputed.`, decide: 'Decide:', point: 'Point',
     asAgent: (a) => `As ${N[a]} says`,
-    whoImplements: 'Who will implement it?', implements: (a) => `${N[a]} implements`,
+    whoImplements: 'Who will do it?',
     lightMode: 'Light mode', darkMode: 'Dark mode', toLight: 'Switch to light mode', toDark: 'Switch to dark mode',
     role: { author: 'Author', reviewer: 'Reviewer', discussion: 'Discussion', implementing: 'Implementing', codeReviewer: 'Code reviewer', triaging: 'Assessing findings', fixing: 'Fixing', rechecking: 'Checking fixes' },
     act: { working: 'Working…', reading: 'Reading a file…', searching: 'Searching the project…', running: 'Running a command…', testing: 'Running tests…', editing: 'Editing a file…', creating: 'Creating a file…', readingWeb: 'Reading a web page…', searchingWeb: 'Searching the web…', planning: 'Planning steps…', delegating: 'Delegating a task…', fixingFormat: 'Fixing the answer format…' },
@@ -458,7 +456,7 @@ const I18N = {
       decisionInvalid: 'This decision is no longer valid.', invalidChoice: 'Invalid choice.', cannotReview: 'This answer cannot be reviewed.', missingText: 'Missing text or recipient.',
       pickerOpen: 'The folder picker is already open.', pickerMacOnly: 'The folder picker works only on macOS.', pickerFail: 'Could not open the folder picker.',
       folderMissing: 'The folder does not exist.', notFolder: 'This is not a folder.', noServer: 'The server does not respond.',
-      nothingToResume: 'There is nothing to continue.', noteUnavailable: 'Nothing can be added to the workflow now.', nothingToUndo: 'There is nothing to revert.', undoMissing: 'The backup for reverting no longer exists.', undoHead: 'A commit was added or changed since the task, the changes cannot be reverted safely.', undoChanged: 'These files changed after the task, so nothing was reverted:', undoFail: 'Could not revert the changes.',
+      nothingToResume: 'There is nothing to continue.', nothingToUndo: 'There is nothing to revert.', undoMissing: 'The backup for reverting no longer exists.', undoHead: 'A commit was added or changed since the task, the changes cannot be reverted safely.', undoChanged: 'These files changed after the task, so nothing was reverted:', undoFail: 'Could not revert the changes.',
       switching: 'The chat is being switched, try again.', nothingToCommit: 'There is nothing to commit in these files.', nothingToPush: 'There is nothing to push.', commitNoMessage: 'The commit message is missing.', commitBusy: 'Wait until the agent finishes.', commitFail: 'The commit failed.', terminalMacOnly: 'Opening Terminal works only on macOS.', terminalFail: 'Could not open Terminal.', chatMissing: 'The chat was not found.',
       imageType: 'Supported images are PNG, JPG, GIF and WebP.', imageTooBig: 'The image is larger than 10 MB.',
     },
@@ -581,17 +579,12 @@ function md(src) {
 const stripDuo = (t) => String(t || '').replace(/```duo[^\n]*\n[\s\S]*?```/g, '').replace(/```duo[\s\S]*$/, '').trim();
 
 const isBusy = () => !!(S.busy.cl || S.busy.cx);
-// Lišta nad písaním: pokračovanie zastaveného postupu a pridanie správy k zadaniu.
+// Lišta nad písaním: pokračovanie zastaveného postupu.
 function renderFlow() {
   const wf = S.wf || {}, bar = $('flowbar');
-  bar.hidden = !wf.noteable;
-  const h = !wf.noteable ? '' : (wf.resumable ? `<span>${esc(T().stoppedFlow)}</span><button type="button" class="pri" id="resume"${isBusy() ? ' disabled' : ''}>${esc(T().resume)}</button>` : '')
-    + `<label><input type="checkbox" id="noteChk"><span>${esc(T().noteToggle)}</span></label>`;
-  if (bar._h === h) return;
-  const on = $('noteChk') && $('noteChk').checked;
-  bar.innerHTML = h;
-  bar._h = h;
-  if (on && $('noteChk')) $('noteChk').checked = true;
+  bar.hidden = !wf.resumable;
+  const h = wf.resumable ? `<span>${esc(T().stoppedFlow)}</span><button type="button" class="pri" id="resume"${isBusy() ? ' disabled' : ''}>${esc(T().resume)}</button>` : '';
+  if (bar._h !== h) { bar.innerHTML = h; bar._h = h; }
 }
 $('flowbar').addEventListener('click', async (e) => {
   const b = e.target.closest('#resume');
@@ -610,7 +603,8 @@ function reviewableIds() {
   for (const a of ['cl', 'cx']) {
     let last = null;
     for (const m of S.msgs.values()) if (m.kind === 'agent' && m.agent === a) last = m;
-    if (last && last.role === '' && last.status === 'done' && !last.err && String(last.text || '').trim()) ids.add(last.id);
+    // Pod otázkou alebo bežnou odpoveďou tlačidlá nie sú; používateľ odpovie správou.
+    if (last && last.role === '' && last.status === 'done' && !last.err && String(last.text || '').trim() && (!last.reply || last.reply === 'proposal')) ids.add(last.id);
   }
   return ids;
 }
@@ -784,7 +778,7 @@ function upsert(m) {
 function build(m) {
   let el;
   if (m.kind === 'user') {
-    const to = m.note ? T().noteTo : (m.to || []).map((a) => N[a]).join(' + ');
+    const to = (m.to || []).map((a) => N[a]).join(' + ');
     el = frag(`<div class="msg me"><div class="body"><div class="to">→ ${esc(to)}</div><div class="utxt"></div></div></div>`);
     el.querySelector('.utxt').textContent = m.text;
     if (m.images && m.images.length) {
@@ -802,7 +796,7 @@ function build(m) {
     el.append(copyRow(() => m.text));
     return el;
   }
-  if (m.kind === 'sys' && m.key === 'done' && m.params && ['files', 'pending', 'undo', 'undone', 'open'].some((k) => m.params[k])) return doneCard(m);
+  if (m.kind === 'sys' && m.key === 'done' && m.params && ['files', 'pending', 'undo', 'undone', 'open', 'review'].some((k) => m.params[k])) return doneCard(m);
   if (m.kind === 'sys') { el = frag('<div class="sys"></div>'); el.textContent = sysText(m); return el; }
   if (m.kind === 'agent') {
     el = frag(`<div class="msg">${avatar(m.agent)}<div class="ag"><div class="hd"><b>${N[m.agent]}</b><span class="model"></span><span class="role"></span><span class="tok" hidden></span></div><button class="act" type="button" aria-expanded="false"><span class="sp" aria-hidden="true"></span><span class="lbl"></span></button><div class="log"></div><div class="txt"></div><div class="xtra"></div></div></div>`);
@@ -862,14 +856,14 @@ function copyRow(getText) {
 // „Hotovo“: prehľad zmien, zobrazenie v paneli, komit, push a voľba pamäte agentov.
 const drafts = new Map(); // rozpísaná správa komitu (kľúč = správa; otvorený formulár prežije prekreslenie)
 function doneCard(m) {
-  const { files, commit, message, target, pending, fresh, undo, undoFiles, undone, open } = m.params;
+  const { files, commit, message, target, pending, fresh, undo, undoFiles, undone, open, review, unconfirmed } = m.params;
   const el = frag('<div class="card donecard"></div>');
   const head = (extra = '') => `<div class="dh"><b>${esc(T().sys.done())}</b>${extra}</div>`;
   const memory = pending ? `<label class="fresh"><input type="checkbox"${fresh ? ' checked' : ''}><span>${esc(T().freshLabel)}</span></label>` : '';
   const sum = (k) => (files || []).reduce((n, f) => n + (f[k] || 0), 0);
   const stats = () => head(`<span>${esc(T().nFiles(files.length))} · <span class="add">+${sum('add')}</span>${sum('del') ? ` <span class="del">-${sum('del')}</span>` : ''}</span>`);
-  // Nálezy, ktoré ostali otvorené.
-  const report = () => (open ? `<div class="open"><b>${esc(T().openTitle)}</b>${pointsHtml(open.map((o) => ({ id: o.id, title: o.title, text: [T().openWhy[o.why], o.reason].filter(Boolean).join(' – '), chip: 'sev:' + o.severity })))}</div>` : '');
+  // Čo je overené a nálezy, ktoré ostali otvorené.
+  const report = () => (unconfirmed ? `<p class="note warn">${esc(T().unconfirmed)}</p>` : '') + (review ? `<p class="note">${esc(T().review[review])}</p>` : '') + (open ? `<div class="open"><b>${esc(T().openTitle)}</b>${pointsHtml(open.map((o) => ({ id: o.id, title: o.title, text: [T().openWhy[o.why], o.reason].filter(Boolean).join(' – '), chip: 'sev:' + o.severity })))}</div>` : '');
   const undoBtn = undo ? `<button type="button" data-a="undo">${esc(T().undo)}</button>` : '';
   const showError = (r) => {
     el.querySelector(':scope > .err')?.remove();
@@ -1033,8 +1027,7 @@ function updateCard(el, m) {
   el.querySelectorAll('input').forEach((i) => { keep[i.name] = i.value; if (document.activeElement === i) focused = i.name; });
   let h = '';
   if (m.ctype === 'decision') {
-    h = `<p>${esc(m.title || T().whoImplements)}</p><div class="btns">${m.options.map((o) => `<button type="button" data-v="${o.v}"${m.picked ? ' disabled' : ''}${m.picked === o.v ? ' class="pick"' : ''}>${o.agent ? avatar(o.agent) : ''}${esc(o.label || T().implements(o.agent))}</button>`).join('')}</div>`;
-    if (!m.picked || m.note) h += `<input type="text" class="notein" name="note" placeholder="${esc(T().noteHint)}" aria-label="${esc(T().noteHint)}"${m.picked ? ' disabled' : ''} value="${esc(m.note || '')}">`;
+    h = `<p>${esc(m.title || T().whoImplements)}</p><div class="btns">${m.options.map((o) => `<button type="button" data-v="${o.v}"${m.picked ? ' disabled' : ''}${m.picked === o.v ? ' class="pick"' : ''}>${o.agent ? avatar(o.agent) : ''}${esc(o.label || N[o.agent])}</button>`).join('')}</div>`;
   } else if (m.ctype === 'question') {
     const done = !!m.picked;
     h = `<p><b>${esc(T().asks(m.agent))}</b> ${esc(m.question)}${m.fids && m.fids.length > 1 ? ` <span class="fids">${esc(m.fids.join(', '))}</span>` : ''}</p>`;
@@ -1087,8 +1080,7 @@ function updateCard(el, m) {
     b.addEventListener('click', () => {
       const row = b.closest('.btns').dataset.row;
       const group = [...b.closest('.btns').querySelectorAll('button')];
-      const note = el.querySelector('input[name=note]');
-      decide(row ? { row, value: b.dataset.v } : { value: b.dataset.v, note: note ? note.value : '' }, group);
+      decide(row ? { row, value: b.dataset.v } : { value: b.dataset.v }, group);
     });
   });
   el.querySelectorAll(':scope > .rvbtn[data-v]').forEach((b) => b.addEventListener('click', () => decide({ value: b.dataset.v }, [b])));
@@ -1387,14 +1379,11 @@ async function send() {
   if (!text && !images.length) return;
   // Povolenie na upozornenia sa v prehliadači dá vyžiadať iba po akcii používateľa.
   if (!appNotify() && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
-  const chk = $('noteChk');
-  const note = !!(chk && chk.checked);
   ta.value = '';
   S.att = [];
   renderAtt();
   grow();
-  const r = await api('/api/message', { text, to: S.sel, project: S.project, images, note });
-  if (r.ok && note && chk.isConnected) chk.checked = false;
+  const r = await api('/api/message', { text, to: S.sel, project: S.project, images });
   if (!r.ok) { ta.value = text; S.att = images; renderAtt(); grow(); ta.setAttribute('aria-invalid', 'true'); ta.title = r.error; setTimeout(() => { ta.removeAttribute('aria-invalid'); ta.title = ''; }, 3000); }
   ta.focus({ preventScroll: true });
 }

@@ -7,7 +7,7 @@
 ![Discussion and decision](docs/en-decision-desktop-light.png)
 
 <p>
-  <img src="docs/en-question-desktop-dark.png" width="64%" alt="Dark mode – a question from the implementer">
+  <img src="docs/en-question-desktop-dark.png" width="64%" alt="Dark mode – a question from the agent">
   <img src="docs/en-done-mobile-light.png" width="26%" alt="Mobile view">
 </p>
 
@@ -42,19 +42,18 @@ DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-clic
 
 1. **Choose a project** – click the path at the top.
 2. **Write what you want** – to one agent or both. It is an ordinary chat.
-3. **Implement, or ask for a review** – there are two buttons under an answer. **Implement** writes the code right away, and you can ask for a code check afterwards. **Ask to review** sends it to the other agent and continues like this:
+3. **Implement, or ask for a review** – there are two buttons under a proposal (if the agent asks something, reply with a message). **Implement** writes the code right away, and you can ask for a code check afterwards. **Ask to review** sends it to the other agent and continues like this:
 4. **Decide** – the agents discuss disputed points for at most 3 rounds. If they do not agree, you choose or write your own solution.
-5. **Choose who writes the code** – the other one checks the changes. Problems get fixed and the fixes are checked once more. If the implementing agent has a question, DUO waits for your answer. If no file was changed, you can reply and the implementation runs again.
-6. **Commit or revert** – at the end you can view the changes and commit them right from DUO (with or without a push), or revert them. Findings that stayed open are listed there too.
+5. **Choose who does it** – the other one checks the changes. Problems get fixed and the fixes are checked once more. If the agent has a question, DUO waits for your answer. If no file was changed, you can reply and it tries again.
+6. **Commit or revert** – at the end you can view the changes and commit them right from DUO (with or without a push), or revert them. The card says whether the code was checked and lists the findings that stayed open.
 
-When choosing the implementer you can add a note. After **Done** the agents start the next message with a clean memory to save tokens; you can switch that off on the card.
+Whatever you write while a task is in progress reaches the agents in its next steps. After **Done** the agents start the next message with a clean memory to save tokens; you can switch that off on the card.
 
 ## Good to know
 
-- **DUO gives edit permission only to the implementing agent,** and only while implementing and fixing. Permissions of your own in the Claude Code or project settings apply on top.
+- **DUO gives edit permission only to the agent doing the task,** and only while it works and fixes. Permissions of your own in the Claude Code or project settings apply on top.
 - **Keep your project in git,** so you can check and revert the changes.
-- **Stop** works at any time. A message during an automatic step stops it too. **Continue** finishes a stopped workflow.
-- **Adding to the task:** while DUO waits or the workflow is stopped, tick the box above the input. The agents get the message in the next steps.
+- **Stop** works at any time. A message during an automatic step stops it too. **Continue** finishes a stopped task, **+** starts a new one.
 - **Silent agent:** after 10 minutes without activity you choose to wait or to stop it.
 - **Revert changes** works in git, until you commit and while the files have not changed since. Files ignored by git are not backed up.
 - **History:** **+** starts a new chat and keeps the old one. Find it under the clock button at the top left, where you can also delete it.

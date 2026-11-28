@@ -58,7 +58,7 @@ const PRETTY = !!ctrl.pretty;
 const L = (sk, en, skPretty) => (EN ? en : PRETTY && skPretty !== undefined ? skPretty : sk);
 
 const duo = (o) => '```duo\n' + JSON.stringify(o) + '\n```';
-// Stav práce programátora.
+// Stav práce agenta.
 const done = '\n\n' + duo({ status: 'done' });
 const ask = () => '\n\n' + duo({ status: 'question', question: L('Ktorý formát?', 'Which format?'), options: ['CSV', 'JSON'] });
 const ids = [...prompt.matchAll(/^- (P\d+) /gm)].map((m) => m[1]);
@@ -68,6 +68,8 @@ function answer() {
   if (ctrl.say) return { text: ctrl.say };
   switch (role) {
     case 'author':
+      // kind: odpoveď označí ako návrh, otázku alebo bežnú odpoveď.
+      if (ctrl.kind) return { text: L('Ktorú možnosť chceš?', 'Which option do you want?') + '\n\n' + duo({ kind: ctrl.kind }) };
       return { acts: [['Read', { file_path: path.join(process.cwd(), 'src/app.js') }], ['Grep', { pattern: 'export' }]], text: L('## Návrh: export do CSV\n\n- Autor: ' + tool + '\n- Nový endpoint `GET /export`\n- **Stĺpce**: číslo, dátum\n\n| A | B |\n|---|---|\n| 1 | <b>x</b> |', '## Invoice export to CSV\n\n- New endpoint `GET /api/invoices/export?from=&to=`\n- Stream rows from the database into the response\n- **Columns**: number, date, customer, amount, VAT, status\n- Tests for the date filter and an empty result', '## Export faktúr do CSV\n\n- Nový endpoint `GET /api/invoices/export?from=&to=`\n- Riadky z databázy streamovať priamo do odpovede\n- **Stĺpce**: číslo, dátum, odberateľ, suma, DPH, stav\n- Testy pre filter dátumu a prázdny výsledok') };
     case 'review':
       if (scenario === 'agree') return { text: L('Návrh je v poriadku.', 'The proposal is fine.') + '\n\n' + duo({ verdict: 'agree', points: [{ id: 'P1', title: 'Endpoint', status: 'agree', position: L('Súhlasím.', 'I agree.') }] }) };
