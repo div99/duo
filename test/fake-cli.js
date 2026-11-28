@@ -83,12 +83,7 @@ function answer() {
       if (scenario === 'stuck') pts = ids.map((id) => ({ id, title: id, status: 'disagree', position: L(`${tool} trvá na svojom (${id}).`, tool === 'claude' ? (id === 'P1' ? 'Keep the simple query, pagination is enough.' : 'Use RFC 4180 with a comma.') : (id === 'P1' ? 'Stream rows with a database cursor.' : 'Default to ; and BOM for Excel.'), tool === 'claude' ? (id === 'P1' ? 'Stačí jednoduchý dotaz so stránkovaním.' : 'Štandard RFC 4180 s čiarkou.') : (id === 'P1' ? 'Streamovať riadky cez kurzor databázy.' : 'Predvolene ; a BOM pre Excel.')) }));
       else if (tool === 'claude') pts = ids.map((id) => ({ id, title: id, status: id === 'P1' ? 'agree' : 'disagree', position: id === 'P1' ? L('Súhlasím, stream.', 'Agreed, stream it.') : L('Radšej čiarka.', 'A comma is better.') }));
       else pts = ids.map((id) => ({ id, title: id, status: 'agree', position: L('Kompromis: ; predvolene.', 'Compromise: ; by default.') }));
-      const why = scenario === 'stuck'
-        ? L('Trvám na svojom riešení.', tool === 'claude' ? 'I would keep it simple: a plain query with pagination and the standard comma.' : 'With this much data we must stream, and Excel users need ; with BOM.', tool === 'claude' ? 'Ostal by som pri jednoduchom riešení: dotaz so stránkovaním a štandardná čiarka.' : 'Pri takom množstve dát treba streamovať a používatelia Excelu potrebujú ; s BOM.')
-        : tool === 'claude'
-          ? L('Streamovanie beriem, čiarku by som nechal.', 'Streaming makes sense with 184k invoices. For the CSV format I would keep the comma, other tools read the export too.', 'Streamovanie beriem – pri 184 tis. faktúrach má Codex pravdu. Pri formáte CSV by som ostal pri čiarke, export čítajú aj iné nástroje.')
-          : L('Kompromis: ; predvolene.', 'Accountants open the export in Excel, so ; is the default. A comma stays available as an option.', 'Export otvárajú hlavne účtovníci v Exceli, preto ; ako predvolený. Čiarka ostane ako voliteľný parameter.');
-      return { acts: [['Read', { file_path: 'README.md' }]], text: why + '\n\n' + duo({ verdict: pts.every((p) => p.status === 'agree') ? 'agree' : 'disagree', points: pts }) };
+      return { acts: [['Read', { file_path: 'README.md' }]], text: duo({ verdict: pts.every((p) => p.status === 'agree') ? 'agree' : 'disagree', points: pts }) };
     }
     case 'implement':
       // nochange: bez odpovede používateľa sa iba opýta a nič nezmení.

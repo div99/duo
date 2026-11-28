@@ -347,13 +347,8 @@ function parseDuo(text, kind) {
 }
 
 
-// prev: stanovisko druhého agenta, na ktoré agent v diskusii reaguje ({ id: { by, text } }).
-function pointItems(points, titles = {}, prev = {}) {
-  return points.map((p) => {
-    const it = { id: p.id, title: titles[p.id] || p.title || p.id, text: p.position, chip: p.status === 'agree' ? 'ok' : 'no' };
-    if (prev[p.id] && prev[p.id].text) it.prev = prev[p.id];
-    return it;
-  });
+function pointItems(points, titles = {}) {
+  return points.map((p) => ({ id: p.id, title: titles[p.id] || p.title || p.id, text: p.position, chip: p.status === 'agree' ? 'ok' : 'no' }));
 }
 function findingItems(findings) {
   return findings.map((f) => {
@@ -492,6 +487,7 @@ Rozdeľ posudok na body P1, P2, … Každý bod má krátky názov ("title").
 Pre každý bod daj "status": "agree", ak s danou časťou návrhu súhlasíš, alebo "disagree", ak ju spochybňuješ.
 Do "position" napíš krátke vysvetlenie. Pri nesúhlase napíš aj svoje riešenie a dôkaz z kódu alebo zo zadania (kedy by návrh zlyhal).
 Nesúhlas iba s tým, čo má dopad. Štýl a drobnosti nie sú dôvod na nesúhlas.
+Píš krátko: "position" sú najviac 2 vety. Neopakuj text návrhu. Okrem bloku nepíš nič.
 "verdict" je "agree" iba vtedy, keď žiadny bod nemá status "disagree".
 Píš po slovensky.
 
@@ -509,7 +505,7 @@ Ku každému bodu odpovedz raz.
 - "status": "disagree" znamená, že trváš na inom riešení. Do "position" napíš svoje riešenie a krátky dôvod.
 Súhlas daj iba vtedy, keď ťa presvedčil argument, nie preto, aby sa diskusia skončila. Pri nesúhlase uveď konkrétny dôvod z kódu (súbor a čo sa v ňom pokazí).
 Rozumný kompromis je v poriadku, ak ho vieš zdôvodniť. Iba čítaj, nič nemeň.
-Najprv napíš 1 až 3 vety vlastnými slovami: čo navrhuješ a prečo. Potom pridaj blok.
+Píš krátko: "position" sú najviac 2 vety. Neopakuj text druhého agenta. Okrem bloku nepíš nič.
 Do bloku daj iba body ${points.map((p) => p.id).join(', ')}. Píš po slovensky.
 
 ${blockRule('points')}`;
@@ -611,6 +607,7 @@ Split the review into points P1, P2, … Each point has a short name ("title").
 For each point set "status": "agree" if you agree with that part of the proposal, or "disagree" if you dispute it.
 In "position" write a short explanation. When you disagree, also give your solution and evidence from the code or the request (when the proposal would fail).
 Disagree only with what has an impact. Style and trivia are no reason to disagree.
+Be brief: "position" is at most 2 sentences. Do not repeat the text of the proposal. Write nothing but the block.
 "verdict" is "agree" only when no point has the status "disagree".
 Write in English.
 
@@ -628,7 +625,7 @@ Reply to each point once.
 - "status": "disagree" means that you insist on a different solution. In "position" write your solution and a short reason.
 Agree only when an argument convinced you, not to end the discussion. When you disagree, give a concrete reason from the code (the file and what breaks in it).
 A reasonable compromise is fine if you can justify it. Only read – do not change anything.
-First write 1 to 3 sentences in your own words: what you propose and why. Then add the block.
+Be brief: "position" is at most 2 sentences. Do not repeat the other agent's text. Write nothing but the block.
 Put only the points ${points.map((p) => p.id).join(', ')} in the block. Write in English.
 
 ${blockRuleEn('points')}`;
@@ -1066,7 +1063,7 @@ async function runAgent(agent, role, prompt, opts = {}) {
   if (opts.expect === 'points') {
     let pts = parsed.points;
     if (opts.filterIds) pts = pts.filter((p) => opts.filterIds.includes(p.id));
-    data = { items: pointItems(pts, opts.titles || {}, opts.prev || {}) };
+    data = { items: pointItems(pts, opts.titles || {}) };
   } else if (opts.expect === 'findings') data = { items: findingItems(parsed.findings) };
   else if (opts.expect === 'triage') data = { items: triageItems(parsed.triage) };
   if (data && !data.items.length) data = null;
@@ -1207,8 +1204,7 @@ async function discussion(w, tok) {
       const prompt = P().discuss({ w, me: a, round: r, points: open.map((p) => ({ id: p.id, title: p.title, pos: p.pos[o] })) });
       const ids = open.map((p) => p.id);
       const titles = Object.fromEntries(open.map((p) => [p.id, p.title]));
-      const prev = Object.fromEntries(open.map((p) => [p.id, { by: o, text: p.pos[o] || '' }]));
-      const res = await runAgent(a, 'discussion', prompt, { expect: 'points', auto: true, filterIds: ids, titles, prev });
+      const res = await runAgent(a, 'discussion', prompt, { expect: 'points', auto: true, filterIds: ids, titles });
       if (!alive(tok, w, res)) return;
       for (const rp of res.parsed.points) {
         const p = w.points.find((x) => x.id === rp.id && x.open);
