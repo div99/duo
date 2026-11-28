@@ -93,7 +93,7 @@ async function shot(cdp, name, { width, height, dark }) {
 
   ctrl({ scenario: 'stuck' });
   const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
-    env: { ...process.env, HOME: TMP, DUO_HOME: path.join(TMP, 'home'), DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_CTRL: CTRL },
+    env: { ...process.env, HOME: TMP, DUO_HOME: path.join(TMP, 'home'), DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_CTRL: CTRL, DUO_FAKE_TERMINAL: path.join(TMP, 'terminal.txt') },
     stdio: ['ignore', 'pipe', 'ignore'],
   });
   const started = await new Promise((resolve) => { let o = ''; server.stdout.on('data', (d) => { o += d; if (/už beží/.test(o)) resolve(false); else if (/beží na/.test(o)) resolve(true); }); server.on('exit', () => resolve(false)); });
@@ -267,12 +267,27 @@ async function shot(cdp, name, { width, height, dark }) {
     check((await state()).lang === 'en', 'EN: jazyk uložený na serveri');
     await shot(cdp, '09-en-desktop-light', { width: 1280, height: 900 });
     await shot(cdp, '09-en-mobile-light', { width: 390, height: 844 });
-    const layEn = await cdp.eval(`({ hscroll: document.documentElement.scrollWidth > innerWidth, oneRow: ['#histBtn', '.tmark', '.proj', '#lang', '#new', '#thm'].every((q) => Math.abs(document.querySelector(q).getBoundingClientRect().top - document.querySelector('#lang').getBoundingClientRect().top) < 12) })`);
+    const layEn = await cdp.eval(`({ hscroll: document.documentElement.scrollWidth > innerWidth, oneRow: ['#histBtn', '.tmark', '.proj', '#term', '#lang', '#new', '#thm'].every((q) => Math.abs(document.querySelector(q).getBoundingClientRect().top - document.querySelector('#lang').getBoundingClientRect().top) < 12) })`);
     check(!layEn.hscroll && layEn.oneRow, '390 px: logo, cesta, SK|EN, + a režim v jednom riadku', JSON.stringify(layEn));
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
     await cdp.eval(`document.querySelector('#lang button[data-l="sk"]').click()`);
     await sleep(500);
     check(await cdp.eval(`document.getElementById('ta').placeholder === 'Napíš správu…' && [...document.querySelectorAll('.sys')].some(s => s.textContent === 'Hotovo')`), 'SK: späť v slovenčine');
+
+    // Tlačidlo Terminálu vedľa cesty k projektu.
+    for (const [width, l] of [[1280, 'sk'], [1280, 'en'], [1200, 'sk'], [1200, 'en']]) {
+      await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false });
+      await cdp.eval(`document.querySelector('#lang button[data-l="${l}"]').click()`);
+      await sleep(300);
+      const fit = await cdp.eval(`(() => { const n = document.getElementById('steps'); return { rows: new Set([...n.children].map(s => Math.round(s.getBoundingClientRect().top))).size, over: n.scrollWidth - n.clientWidth, head: document.querySelector('.top').offsetHeight }; })()`);
+      check(fit.rows === 1 && fit.over <= 0 && fit.head < 60, `${width} px (${l}): všetky fázy v jednom riadku`, JSON.stringify(fit));
+    }
+    await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 2, mobile: false });
+    await cdp.eval(`document.querySelector('#lang button[data-l="sk"]').click()`);
+    await cdp.eval(`document.getElementById('term').click()`);
+    await sleep(500);
+    const opened = path.join(TMP, 'terminal.txt');
+    check(fs.existsSync(opened) && fs.readFileSync(opened, 'utf8') === PROJ, 'ikona Terminálu otvorí priečinok projektu');
 
     // História chatov.
     const H = `document.getElementById('hist')`;

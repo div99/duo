@@ -617,6 +617,15 @@ async function setProject() {
     eq([c.status, c.json.cancelled, (await state()).project], [200, true, picked], 'zrušenie nič nezmení');
   });
 
+  await test('Terminál sa otvorí v priečinku otvoreného projektu', async () => {
+    await stopServer(server);
+    const opened = path.join(TMP, 'terminal.txt');
+    server = await startServer({ DUO_FAKE_TERMINAL: opened });
+    await setProject();
+    eq((await post('/api/terminal', { path: '/etc' })).status, 200, 'POST /api/terminal');
+    eq(fs.readFileSync(opened, 'utf8'), PROJ, 'priečinok projektu, nie z požiadavky');
+  });
+
   await test('Chýbajúce CLI → chyba v chate', async () => {
     await stopServer(server);
     const fakeHome = path.join(TMP, 'home');

@@ -17,10 +17,10 @@ body{-webkit-font-smoothing:antialiased;font-feature-settings:"ss01" 0;backgroun
 .app{flex:1;display:flex;flex-direction:column;min-height:0}
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-.top{display:flex;align-items:center;gap:16px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--side);flex-wrap:wrap}
+.top{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--side);flex-wrap:wrap}
 .proj{font-size:13px;color:var(--mute);white-space:nowrap}
 .proj b{color:var(--ink);font-weight:600}
-.steps{display:flex;gap:4px;flex-wrap:wrap;flex:1;justify-content:center}
+.steps{display:flex;gap:4px;flex:1;justify-content:safe center;overflow-x:auto}
 .st{flex:none;font-size:12px;padding:4px 10px;border-radius:99px;color:var(--mute);white-space:nowrap;transition:background .2s,color .2s}
 .st.on{background:var(--ink);color:var(--bg)}
 .st.done{color:var(--ink)}
@@ -173,6 +173,8 @@ textarea:focus-visible{outline:none}
 
 /* Doplnky aplikácie */
 .steps:empty{display:none}
+/* Počas postupu na užšom okne ustúpia verzie nástrojov fázam (chýbajúci nástroj ostane viditeľný). */
+@media(min-width:601px) and (max-width:1440px){.top:has(.st) .hp:not(.bad){display:none}}
 .proj{display:flex;align-items:center;gap:4px;max-width:34%;flex:0 1 auto}
 .health{flex:none}
 .proj>span{margin-right:3px}
@@ -185,6 +187,10 @@ textarea:focus-visible{outline:none}
 .proj input:focus,.proj input:focus-visible{outline:none;border-color:var(--mute)}
 .proj input[aria-invalid=true],.proj input[aria-invalid=true]:focus{border-color:var(--no)}
 .proj .perr{color:var(--no);margin-left:8px}
+.proj .term{flex:none;display:grid;place-items:center;width:26px;height:30px;padding:0;border:0;border-radius:8px;background:none;transition:background .15s}
+.proj .term:hover{background:var(--bub)}
+.proj .term svg{display:block}
+.term rect{fill:light-dark(#1d1d1f,#3a3a3e);stroke:light-dark(#4a4a4c,#8a8a90)}
 .utxt{white-space:pre-wrap;overflow-wrap:anywhere}
 .ic img{width:18px;height:18px;display:block;pointer-events:none}
 .av img{width:60%;height:60%;display:block}
@@ -226,7 +232,7 @@ textarea:focus-visible{outline:none}
 <header class="top">
   <button class="thm" id="histBtn" type="button" aria-controls="hist" aria-expanded="false" hidden><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.6 8a5.4 5.4 0 1 0 1.7-3.9M2.5 2v2.7h2.7M8 5v3.2l2.1 1.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
   <div class="tmark" aria-label="DUO"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><defs><mask id="mk-top"><rect width="48" height="48" fill="#fff"/><rect x="15.5" y="15.5" width="29" height="29" rx="9.5" fill="#000"/></mask></defs><rect x="5" y="5" width="26" height="26" rx="8" fill="var(--cl)" mask="url(#mk-top)"/><rect x="17" y="17" width="26" height="26" rx="8" fill="var(--cx)"/></svg><span>duo</span></div>
-  <div class="proj"><span id="projLbl">Projekt</span><button class="path" id="path" type="button">…</button></div>
+  <div class="proj"><span id="projLbl">Projekt</span><button class="path" id="path" type="button">…</button><button class="term" id="term" type="button"><svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true"><rect x=".5" y=".5" width="21" height="21" rx="6" /><path d="M5.5 7 9 10.5 5.5 14M11.5 14.5h5" fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
   <nav class="steps" id="steps"></nav>
   <div class="health" id="health"></div>
   <div class="lang" id="lang" role="group"><button type="button" data-l="sk" lang="sk">SK</button><button type="button" data-l="en" lang="en">EN</button></div>
@@ -266,7 +272,7 @@ const I18N = {
     project: 'Projekt', projectFolder: 'Priečinok projektu',
     pathTitle: (p) => `${p} – kliknutím vyberieš iný priečinok (pravým klikom napíšeš cestu)`,
     steps: ['Návrh', 'Posúdenie', 'Diskusia', 'Implementácia', 'Review', 'Opravy'], stepsAria: 'Fázy', healthAria: 'Stav nástrojov', langAria: 'Jazyk',
-    newChat: 'Nový chat', history: 'História', close: 'Zavrieť', today: 'Dnes', yesterday: 'Včera', older: 'Staršie', noChats: 'Zatiaľ žiadne chaty.',
+    newChat: 'Nový chat', history: 'História', terminal: 'Otvoriť Terminál v priečinku projektu', close: 'Zavrieť', today: 'Dnes', yesterday: 'Včera', older: 'Staršie', noChats: 'Zatiaľ žiadne chaty.',
     waiting: 'čaká na rozhodnutie', untitled: 'Chat bez názvu', del: 'Zmazať',
     delConfirm: (t) => `Zmazať chat „${t}“? Správy aj obrázky sa natrvalo odstránia.`,
     busyConfirm: 'Agent ešte pracuje. Ak z chatu odídeš, zastaví sa. Pokračovať?',
@@ -305,7 +311,7 @@ const I18N = {
       decisionInvalid: 'Rozhodnutie už neplatí.', invalidChoice: 'Neplatná voľba.', cannotReview: 'Túto odpoveď sa nedá posúdiť.', missingText: 'Chýba text alebo príjemca.',
       pickerOpen: 'Okno na výber priečinka je už otvorené.', pickerMacOnly: 'Výber priečinka funguje iba na macOS.', pickerFail: 'Okno na výber priečinka sa nepodarilo otvoriť.',
       folderMissing: 'Priečinok neexistuje.', notFolder: 'Toto nie je priečinok.', noServer: 'Server neodpovedá.',
-      switching: 'Práve sa prepína chat, skús to znova.', chatMissing: 'Chat sa nenašiel.',
+      switching: 'Práve sa prepína chat, skús to znova.', terminalMacOnly: 'Otvorenie Terminálu funguje iba na macOS.', terminalFail: 'Terminál sa nepodarilo otvoriť.', chatMissing: 'Chat sa nenašiel.',
       imageType: 'Podporované sú obrázky PNG, JPG, GIF a WebP.', imageTooBig: 'Obrázok je väčší ako 10 MB.',
     },
   },
@@ -313,7 +319,7 @@ const I18N = {
     project: 'Project', projectFolder: 'Project folder',
     pathTitle: (p) => `${p} – click to choose another folder (right-click to type a path)`,
     steps: ['Proposal', 'Review', 'Discussion', 'Implementation', 'Code review', 'Fixes'], stepsAria: 'Steps', healthAria: 'Tool status', langAria: 'Language',
-    newChat: 'New chat', history: 'History', close: 'Close', today: 'Today', yesterday: 'Yesterday', older: 'Older', noChats: 'No chats yet.',
+    newChat: 'New chat', history: 'History', terminal: 'Open Terminal in the project folder', close: 'Close', today: 'Today', yesterday: 'Yesterday', older: 'Older', noChats: 'No chats yet.',
     waiting: 'waiting for decision', untitled: 'Untitled chat', del: 'Delete',
     delConfirm: (t) => `Delete the chat "${t}"? Its messages and images will be permanently removed.`,
     busyConfirm: 'An agent is still working. Leaving this chat will stop it. Continue?',
@@ -352,7 +358,7 @@ const I18N = {
       decisionInvalid: 'This decision is no longer valid.', invalidChoice: 'Invalid choice.', cannotReview: 'This answer cannot be reviewed.', missingText: 'Missing text or recipient.',
       pickerOpen: 'The folder picker is already open.', pickerMacOnly: 'The folder picker works only on macOS.', pickerFail: 'Could not open the folder picker.',
       folderMissing: 'The folder does not exist.', notFolder: 'This is not a folder.', noServer: 'The server does not respond.',
-      switching: 'The chat is being switched, try again.', chatMissing: 'The chat was not found.',
+      switching: 'The chat is being switched, try again.', terminalMacOnly: 'Opening Terminal works only on macOS.', terminalFail: 'Could not open Terminal.', chatMissing: 'The chat was not found.',
       imageType: 'Supported images are PNG, JPG, GIF and WebP.', imageTooBig: 'The image is larger than 10 MB.',
     },
   },
@@ -568,6 +574,11 @@ $('path').addEventListener('click', async () => {
   else if (!r.ok) editProject();
 });
 $('path').addEventListener('contextmenu', (e) => { e.preventDefault(); editProject(); });
+
+$('term').addEventListener('click', async () => {
+  const r = await api('/api/terminal');
+  if (!r.ok) alert(r.error);
+});
 
 async function loadHealth() {
   try {
@@ -1019,6 +1030,8 @@ function applyStatic() {
   $('new').title = t.newChat;
   $('histBtn').setAttribute('aria-label', t.history);
   $('histBtn').title = t.history;
+  $('term').setAttribute('aria-label', t.terminal);
+  $('term').title = t.terminal;
   $('histTitle').textContent = t.history;
   $('histClose').setAttribute('aria-label', t.close);
   $('histClose').title = t.close;

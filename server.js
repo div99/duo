@@ -1199,6 +1199,14 @@ function pickFolder() {
   });
 }
 
+// Otvorí Terminál v priečinku otvoreného projektu.
+function openTerminal() {
+  if (!fs.existsSync(state.project)) return Promise.resolve('folderMissing');
+  if (process.env.DUO_FAKE_TERMINAL) { fs.writeFileSync(process.env.DUO_FAKE_TERMINAL, state.project); return Promise.resolve(null); }
+  if (process.platform !== 'darwin') return Promise.resolve('terminalMacOnly');
+  return new Promise((resolve) => execFile('open', ['-a', 'Terminal', state.project], { timeout: 15000 }, (e) => resolve(e ? 'terminalFail' : null)));
+}
+
 async function setProject(p) {
   const abs = path.resolve(untilde(str(p)));
   let st;
@@ -1393,6 +1401,10 @@ async function handler(req, res) {
       if (p === '/api/review') {
         const err = await reviewMessage(body.id);
         return err ? send(res, 409, { error: err }) : send(res, 200, { ok: true });
+      }
+      if (p === '/api/terminal') {
+        const err = await openTerminal();
+        return err ? send(res, 400, { error: err }) : send(res, 200, { ok: true });
       }
       if (p === '/api/pick') {
         if (picking) return send(res, 409, { error: 'pickerOpen' });
