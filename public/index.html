@@ -114,6 +114,25 @@ textarea:focus-visible{outline:none}
 .tmark{display:flex;align-items:center;gap:7px;font-weight:600;font-size:15px;letter-spacing:-.04em;color:var(--ink);flex:none}
 .tmark svg{width:22px;height:22px;display:block}
 .intro p{color:var(--mute);margin:0 0 20px}
+.brand .word span{display:inline-block}
+/* Opening of an empty chat: one square appears, the second one separates from it, then the name and the text. */
+.hello .brand rect{transform-box:fill-box;transform-origin:center}
+.hello .m-cl{animation:hello-cl 1s backwards}
+.hello .m-cx{animation:hello-cx 1s backwards}
+.hello .word span{animation:hello-letter .45s cubic-bezier(.2,.8,.2,1) .75s backwards}
+.hello .word span:nth-child(2){animation-delay:.82s}
+.hello .word span:nth-child(3){animation-delay:.89s}
+.hello p{animation:in .5s ease-out 1.1s backwards}
+@keyframes hello-cl{
+  0%{opacity:0;transform:translate(6px,6px) scale(.5);animation-timing-function:cubic-bezier(.25,1.4,.4,1)}
+  35%{opacity:1;transform:translate(6px,6px)}
+  55%{transform:translate(6px,6px);animation-timing-function:cubic-bezier(.5,0,.2,1)}
+  100%{opacity:1;transform:none}}
+@keyframes hello-cx{
+  0%,50%{opacity:0;transform:translate(-6px,-6px) scale(.7);animation-timing-function:cubic-bezier(.4,0,.2,1.3)}
+  65%{opacity:1}
+  100%{opacity:1;transform:none}}
+@keyframes hello-letter{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 @keyframes in{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes pulse{0%{opacity:.7;transform:scale(.92)}100%{opacity:0;transform:scale(1.25)}}
@@ -761,7 +780,10 @@ function toBottom(instant) {
 function renderIntro() {
   if (S.msgs.size) { const it = $('intro'); if (it) it.remove(); return; }
   if ($('intro')) { $('intro').querySelector('p').textContent = T().intro; return; }
-  col.innerHTML = '<div class="intro" id="intro"><h1 class="brand"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><defs><mask id="mk-intro"><rect width="48" height="48" fill="#fff"/><rect x="15.5" y="15.5" width="29" height="29" rx="9.5" fill="#000"/></mask></defs><rect x="5" y="5" width="26" height="26" rx="8" fill="var(--cl)" mask="url(#mk-intro)"/><rect x="17" y="17" width="26" height="26" rx="8" fill="var(--cx)"/></svg>duo</h1><p></p></div>';
+  // The opening animation plays once for each empty chat, not again after a language switch or a reconnect.
+  const hello = !!S.chat && S.helloChat !== S.chat;
+  if (hello) S.helloChat = S.chat;
+  col.innerHTML = `<div class="intro${hello ? ' hello' : ''}" id="intro"><h1 class="brand" aria-label="duo"><svg class="mark" viewBox="0 0 48 48" aria-hidden="true"><rect class="m-cl" x="5" y="5" width="26" height="26" rx="8" fill="var(--cl)"/><rect class="m-cx" x="17" y="17" width="26" height="26" rx="8" fill="var(--cx)" stroke="var(--bg)" stroke-width="3" paint-order="stroke"/></svg><span class="word" aria-hidden="true"><span>d</span><span>u</span><span>o</span></span></h1><p></p></div>`;
   $('intro').querySelector('p').textContent = T().intro;
 }
 
@@ -1676,7 +1698,6 @@ $('lang').addEventListener('click', (e) => {
 
 applyStatic();
 renderIcons();
-renderIntro();
 try { if (!narrow.matches && localStorage.getItem('duo.hist') === '1') showHist(true); } catch {}
 try { if (!filesNarrow.matches && localStorage.getItem('duo.files') === '1') showFiles(true); } catch {}
 grow();
