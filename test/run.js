@@ -358,16 +358,23 @@ async function setProject() {
     eq(sum.n, 2, 'number of open points');
     eq(sum.rows.map((r) => [r.id, r.cl, r.cx]), [['P1', 'claude trvá na svojom (P1).', 'codex trvá na svojom (P1).'], ['P2', 'claude trvá na svojom (P2).', 'codex trvá na svojom (P2).']], 'positions');
     eq(s.wf.step, 2, 'step Discussion');
-    eq((await decide({ id: sum.id, row: 'P1', value: 'cl' })).status, 200, 'P1');
+    // Points and the implementer are decided at once; an incomplete or invalid choice changes nothing.
+    const bad = [
+      { id: sum.id, value: 'cx', rows: [{ row: 'P1', value: 'cl' }] },
+      { id: sum.id, value: 'cx', rows: [{ row: 'P1', value: 'cl' }, { row: 'P2', value: 'own', text: '  ' }] },
+      { id: sum.id, value: 'cx', rows: [{ row: 'P1', value: 'cl' }, { row: 'P2', value: 'nikto' }] },
+      { id: sum.id, value: 'nikto', rows: [{ row: 'P1', value: 'cl' }, { row: 'P2', value: 'cx' }] },
+    ];
+    eq(await Promise.all(bad.map(async (b) => { const r = await decide(b); return [r.status, r.json.error]; })), [[409, 'decideAll'], [409, 'decideAll'], [409, 'decideAll'], [409, 'invalidChoice']], 'refused');
     s = await state();
-    assert(!since(s, st2).some((m) => m.ctype === 'decision'), 'no decision card yet');
-    eq((await decide({ id: sum.id, row: 'P2', value: 'own', text: 'Oddeľovač ;' })).status, 200, 'P2');
-    s = await waitFor((s) => since(s, st2).some((m) => m.ctype === 'decision') && s, 4000, 'decision card');
-    eq(lastCard(s, 'summary').rows.map((r) => r.picked), ['cl', 'own'], 'decisions saved');
-    // Decisions go to the implementer.
+    eq([lastCard(s, 'summary').rows.map((r) => r.picked), lastCard(s, 'summary').implementer, s.wf.step], [[null, null], undefined, 2], 'nothing decided yet');
     ctrl({ scenario: 'agree' });
-    await decide({ id: lastCard(s, 'decision').id, value: 'cx' });
-    await waitFor((s) => lastCard(s, 'question'), 8000, 'question');
+    eq((await decide({ id: sum.id, value: 'cx', rows: [{ row: 'P1', value: 'cl' }, { row: 'P2', value: 'own', text: 'Oddeľovač ;' }] })).status, 200, 'decision');
+    eq((await decide({ id: sum.id, value: 'cl', rows: [{ row: 'P1', value: 'cx' }, { row: 'P2', value: 'cx' }] })).status, 409, 'only once');
+    s = await waitFor((s) => lastCard(s, 'question') && s, 8000, 'question');
+    eq([lastCard(s, 'summary').rows.map((r) => r.picked), lastCard(s, 'summary').implementer], [['cl', 'own'], 'cx'], 'decisions saved');
+    assert(!since(s, st2).some((m) => m.ctype === 'decision'), 'no separate implementer card');
+    // Decisions go to the implementer.
     const ic = calls().filter((c) => c.role === 'implement').pop();
     assert(ic.tool === 'codex' && ic.prompt.includes('Oddeľovač ;') && ic.prompt.includes('podľa agenta Claude'), 'decisions in the implementer prompt');
     await req('POST', '/api/stop', {});
@@ -685,9 +692,7 @@ async function setProject() {
     await reviewBy('cx');
     let s = await waitFor((s) => idle(s) && lastCard(s, 'summary') && s, 15000, 'summary');
     const sum = lastCard(s, 'summary');
-    for (const r of sum.rows) await decide({ id: sum.id, row: r.id, value: 'own', text: 'DECISION-' + r.id });
-    s = await state();
-    await decide({ id: lastCard(s, 'decision').id, value: 'cx' });
+    eq((await decide({ id: sum.id, value: 'cx', rows: sum.rows.map((r) => ({ row: r.id, value: 'own', text: 'DECISION-' + r.id })) })).status, 200, 'decision');
     await waitFor((s) => idle(s) && lastCard(s, 'question'), 15000, 'question');
     const cs = calls().slice(before);
     const of = (role) => cs.find((c) => c.role === role);

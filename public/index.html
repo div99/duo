@@ -275,6 +275,9 @@ textarea:focus-visible{outline:none}
 .txt th,.txt td{text-align:left;padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}
 .txt th{font-size:12px;color:var(--mute);font-weight:600;border-top:0}
 .card .sum{margin:0 0 10px}
+.card .who{margin:16px 0 8px}
+.card .hint{font-size:13px;color:var(--mute);margin-top:8px}
+.reply.own.pick input{border-color:var(--ink)}
 .card .lab{font-size:12px;color:var(--mute);margin:12px 0 6px;font-family:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
 .card .ans{font-size:13px;color:var(--mute);margin-top:8px}
 .sum .pidc{font:600 12px "Geist Mono",ui-monospace,Menlo,monospace;color:var(--mute);margin-right:4px}
@@ -394,7 +397,7 @@ const I18N = {
       spawnFail: 'Proces sa nepodarilo spustiť.', projectMissing: (p) => `Priečinok projektu už neexistuje: ${p.path}`, agentError: (p) => `${N[p.a]} skončil s chybou.`, exitCode: (p) => `${p.bin} skončil s kódom ${p.code}.`,
     },
     api: {
-      decisionInvalid: 'Rozhodnutie už neplatí.', invalidChoice: 'Neplatná voľba.', cannotReview: 'Túto odpoveď sa nedá posúdiť.', missingText: 'Chýba text alebo príjemca.',
+      decisionInvalid: 'Rozhodnutie už neplatí.', invalidChoice: 'Neplatná voľba.', decideAll: 'Najprv rozhodni všetky body.', cannotReview: 'Túto odpoveď sa nedá posúdiť.', missingText: 'Chýba text alebo príjemca.',
       pickerOpen: 'Okno na výber priečinka je už otvorené.', pickerMacOnly: 'Výber priečinka funguje iba na macOS.', pickerFail: 'Okno na výber priečinka sa nepodarilo otvoriť.',
       folderMissing: 'Priečinok neexistuje.', notFolder: 'Toto nie je priečinok.', noServer: 'Server neodpovedá.',
       nothingToResume: 'Nie je v čom pokračovať.', nothingToUndo: 'Nie je čo vrátiť.', undoMissing: 'Záloha na vrátenie už neexistuje.', undoHead: 'Od úlohy pribudol alebo sa zmenil komit, zmeny sa nedajú bezpečne vrátiť.', undoChanged: 'Tieto súbory sa po úlohe zmenili, preto sa nič nevrátilo:', undoFail: 'Zmeny sa nepodarilo vrátiť.',
@@ -455,7 +458,7 @@ const I18N = {
       spawnFail: 'Could not start the process.', projectMissing: (p) => `The project folder no longer exists: ${p.path}`, agentError: (p) => `${N[p.a]} ended with an error.`, exitCode: (p) => `${p.bin} exited with code ${p.code}.`,
     },
     api: {
-      decisionInvalid: 'This decision is no longer valid.', invalidChoice: 'Invalid choice.', cannotReview: 'This answer cannot be reviewed.', missingText: 'Missing text or recipient.',
+      decisionInvalid: 'This decision is no longer valid.', invalidChoice: 'Invalid choice.', decideAll: 'Decide all points first.', cannotReview: 'This answer cannot be reviewed.', missingText: 'Missing text or recipient.',
       pickerOpen: 'The folder picker is already open.', pickerMacOnly: 'The folder picker works only on macOS.', pickerFail: 'Could not open the folder picker.',
       folderMissing: 'The folder does not exist.', notFolder: 'This is not a folder.', noServer: 'The server does not respond.',
       nothingToResume: 'There is nothing to continue.', nothingToUndo: 'There is nothing to revert.', undoMissing: 'The backup for reverting no longer exists.', undoHead: 'A commit was added or changed since the task, the changes cannot be reverted safely.', undoChanged: 'These files changed after the task, so nothing was reverted:', undoFail: 'Could not revert the changes.',
@@ -1052,14 +1055,20 @@ function updateCard(el, m) {
     h += replyHtml('q', T().ownAnswer, done, m.picked === 'own' ? m.answer : '');
     h += `<div class="btns alt">${btn('end', T().endFlow)}</div>`;
   } else if (m.ctype === 'summary') {
-    const n = m.n;
-    h = `<p><b>${esc(T().summary(n))}</b> ${esc(T().decide)}</p>`;
+    // Choices stay local and can change; the implementer button sends all of them at once.
+    const final = summaryFinal(m);
+    h = `<p><b>${esc(T().summary(m.n))}</b> ${esc(T().decide)}</p>`;
     h += `<table class="sum stack"><thead><tr><th>${esc(T().point)}</th><th>Claude</th><th>Codex</th></tr></thead><tbody>${m.rows.map((r) => `<tr><td data-l="${esc(T().point)}"><span class="pidc">${esc(r.id)}</span>${esc(r.title)}</td><td data-l="Claude">${esc(r.cl)}</td><td data-l="Codex">${esc(r.cx)}</td></tr>`).join('')}</tbody></table>`;
     for (const r of m.rows) {
-      const done = !!r.picked;
+      const done = final || !!r.picked;
       if (m.rows.length > 1) h += `<div class="lab">${esc(r.id)} ${esc(r.title)}</div>`;
-      h += `<div class="btns" data-row="${esc(r.id)}"><button type="button" data-v="cl"${done ? ' disabled' : ''}${r.picked === 'cl' ? ' class="pick"' : ''}>${avatar('cl')}${esc(T().asAgent('cl'))}</button><button type="button" data-v="cx"${done ? ' disabled' : ''}${r.picked === 'cx' ? ' class="pick"' : ''}>${avatar('cx')}${esc(T().asAgent('cx'))}</button></div>`;
-      h += replyHtml('r-' + r.id, T().ownDecision, done, r.picked === 'own' ? r.answer : '');
+      h += `<div class="btns" data-row="${esc(r.id)}">${AGENTS_UI.map((a) => `<button type="button" data-v="${a}"${done ? ' disabled' : ''}>${avatar(a)}${esc(T().asAgent(a))}</button>`).join('')}</div>`;
+      h += `<div class="reply own"><input type="text" name="r-${esc(r.id)}" placeholder="${esc(T().ownDecision)}" aria-label="${esc(T().ownDecision)}"${done ? ' disabled' : ''} value="${esc(r.picked === 'own' ? r.answer : '')}"></div>`;
+    }
+    // A chat from an older version already has a separate implementer card.
+    if (m.implementer || !m.rows.every((r) => r.picked)) {
+      h += `<p class="who">${esc(T().whoImplements)}</p><div class="btns" data-impl>${AGENTS_UI.map((a) => `<button type="button" data-v="${a}"${m.implementer ? ' disabled' : ''}${m.implementer === a ? ' class="pick"' : ''}>${avatar(a)}${esc(N[a])}</button>`).join('')}</div>`;
+      if (!final) h += `<div class="hint">${esc(T().decideAll)}</div>`;
     }
   }
   if (el._h === h) return;
@@ -1072,14 +1081,16 @@ function updateCard(el, m) {
     lock.forEach((b) => { b.disabled = true; });
     el.querySelector(':scope > .err')?.remove();
     const r = await api('/api/decision', { id: m.id, ...body });
-    if (r.ok) return;
+    if (r.ok) return true;
     lock.forEach((b) => { b.disabled = false; });
     // An error must be shown, otherwise the button looks broken.
     const err = document.createElement('div');
     err.className = 'err';
     err.textContent = r.error;
     el.append(err);
+    return false;
   };
+  if (m.ctype === 'summary') return bindSummary(el, m, decide);
   el.querySelectorAll('.btns button[data-v]').forEach((b) => {
     b.addEventListener('click', () => {
       const row = b.closest('.btns').dataset.row;
@@ -1099,6 +1110,68 @@ function updateCard(el, m) {
     btn.addEventListener('click', go);
     inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); go(); } });
   });
+}
+
+const AGENTS_UI = ['cl', 'cx'];
+const summaryFinal = (m) => !!m.implementer || m.rows.every((r) => r.picked);
+
+// Summary card: the choice of each point (el._sel) and whether everything is decided.
+function applySummary(el, m) {
+  const sel = el._sel || {};
+  const final = summaryFinal(m);
+  let ready = true;
+  for (const r of m.rows) {
+    const inp = el.querySelector(`input[name="r-${CSS.escape(r.id)}"]`);
+    const v = r.picked || sel[r.id] || null;
+    el.querySelectorAll(`.btns[data-row="${CSS.escape(r.id)}"] button`).forEach((b) => b.classList.toggle('pick', b.dataset.v === v));
+    if (inp) inp.closest('.reply').classList.toggle('pick', v === 'own');
+    if (!r.picked && !(v === 'cl' || v === 'cx' || (v === 'own' && inp && inp.value.trim()))) ready = false;
+  }
+  const busy = !!el._sending;
+  el.querySelectorAll('.btns[data-impl] button').forEach((b) => { b.disabled = final || busy || !ready; });
+  const hint = el.querySelector(':scope > .hint');
+  if (hint) hint.hidden = final || ready;
+}
+
+function bindSummary(el, m, decide) {
+  el._sel ||= {};
+  if (!summaryFinal(m)) {
+    // An own decision typed before a re-render counts as chosen.
+    for (const r of m.rows) {
+      const inp = el.querySelector(`input[name="r-${CSS.escape(r.id)}"]`);
+      if (!r.picked && inp && inp.value.trim() && !el._sel[r.id]) el._sel[r.id] = 'own';
+    }
+  }
+  el.querySelectorAll('.btns[data-row] button[data-v]').forEach((b) => b.addEventListener('click', () => {
+    const row = b.closest('.btns').dataset.row;
+    el._sel[row] = b.dataset.v;
+    const inp = el.querySelector(`input[name="r-${CSS.escape(row)}"]`);
+    if (inp) inp.value = '';
+    applySummary(el, m);
+  }));
+  el.querySelectorAll('.reply.own input').forEach((inp) => {
+    const row = inp.name.slice(2);
+    inp.addEventListener('input', () => {
+      if (inp.value.trim()) el._sel[row] = 'own';
+      else if (el._sel[row] === 'own') delete el._sel[row];
+      applySummary(el, m);
+    });
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) e.preventDefault(); });
+  });
+  el.querySelectorAll('.btns[data-impl] button[data-v]').forEach((b) => b.addEventListener('click', async () => {
+    const rows = m.rows.filter((r) => !r.picked).map((r) => {
+      const v = el._sel[r.id];
+      const text = v === 'own' ? el.querySelector(`input[name="r-${CSS.escape(r.id)}"]`).value.trim() : '';
+      return v === 'own' ? { row: r.id, value: 'own', text } : { row: r.id, value: v };
+    });
+    const lock = [...el.querySelectorAll('button, input')].filter((x) => !x.disabled);
+    el._sending = true;
+    let ok = false;
+    try { ok = await decide({ value: b.dataset.v, rows }, lock); } finally { el._sending = false; }
+    // After success the card is drawn again from the server state.
+    if (!ok) applySummary(el, m);
+  }));
+  applySummary(el, m);
 }
 
 // ---------- chat history ----------

@@ -43,7 +43,7 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 1. **Vyber projekt** – klikni na cestu hore.
 2. **Napíš, čo chceš** – jednému agentovi alebo obom. Je to obyčajný chat.
 3. **Implementuj, alebo daj posúdiť** – pod návrhom sú dve tlačidlá (ak sa agent pýta, odpovedz mu správou). **Implementovať** návrh rovno zrealizuje a kontrolu kódu si potom môžeš vyžiadať. **Dať posúdiť** ho pošle druhému agentovi a pokračuje sa takto:
-4. **Rozhodni** – o sporných bodoch agenti najviac 3 kolá diskutujú. Ak sa nezhodnú, vyberieš ty alebo napíšeš vlastné riešenie.
+4. **Rozhodni** – o sporných bodoch agenti najviac 3 kolá diskutujú. Ak sa nezhodnú, pri každom bode vyberieš ty alebo napíšeš vlastné riešenie; voľbu môžeš meniť, kým nevyberieš, kto to urobí.
 5. **Vyber, kto to urobí** – druhý zmeny skontroluje. Chyby sa opravia a opravy sa ešte raz overia. Ak sa agent niečo opýta, DUO počká na tvoju odpoveď. Ak nezmení žiadny súbor, môžeš mu odpovedať a skúsi to znova.
 6. **Komitni alebo vráť** – na konci si zmeny pozrieš a komitneš ich priamo z DUO (s pushom alebo bez neho), alebo ich vrátiš. Karta povie, či kód niekto skontroloval, a ukáže nálezy, ktoré ostali otvorené.
 

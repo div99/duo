@@ -1851,22 +1851,29 @@ function onDecision(body) {
     return null;
   }
 
+  // All disputed points and the implementer are decided at once, so a choice can change until then.
   if (card.ctype === 'summary') {
-    if (w.waiting !== 'summary' || w.cardId !== card.id) return 'decisionInvalid';
-    const row = card.rows.find((r) => r.id === body.row);
-    if (!row || row.picked) return 'invalidChoice';
-    const p = w.points.find((x) => x.id === row.id);
-    if (body.value === 'cl' || body.value === 'cx') {
-      row.picked = body.value;
-      p.userDecision = { by: body.value };
-    } else if (body.value === 'own' && str(body.text)) {
-      row.picked = 'own';
-      row.answer = str(body.text).slice(0, 4000);
-      p.userDecision = { by: 'own', text: row.answer };
-    } else return 'invalidChoice';
-    p.open = false;
+    if (card.implementer || w.waiting !== 'summary' || w.cardId !== card.id) return 'decisionInvalid';
+    if (!AGENTS.includes(body.value)) return 'invalidChoice';
+    const picks = new Map((Array.isArray(body.rows) ? body.rows : []).filter((x) => x && typeof x === 'object').map((x) => [String(x.row), x]));
+    const chosen = [];
+    // Rows picked earlier (chats saved by an older version) keep their choice.
+    for (const row of card.rows.filter((r) => !r.picked)) {
+      const x = picks.get(row.id);
+      if (!x) return 'decideAll';
+      if (x.value === 'cl' || x.value === 'cx') chosen.push([row, { by: x.value }]);
+      else if (x.value === 'own' && str(x.text)) chosen.push([row, { by: 'own', text: str(x.text).slice(0, 4000) }]);
+      else return 'decideAll';
+    }
+    for (const [row, d] of chosen) {
+      row.picked = d.by;
+      if (d.text) row.answer = d.text;
+      const p = w.points.find((x) => x.id === row.id);
+      if (p) { p.userDecision = d; p.open = false; }
+    }
+    card.implementer = body.value;
     upd(card);
-    if (card.rows.every((r) => r.picked)) { w.waiting = null; askImplementer(w); } else save();
+    track(implement(w, body.value, stopAuto()));
     return null;
   }
 
