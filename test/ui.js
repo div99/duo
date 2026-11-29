@@ -150,6 +150,12 @@ async function shot(cdp, name, { width, height, dark }) {
     await sleep(1200);
     check(await cdp.eval(`document.documentElement.lang === 'sk'`), 'Slovak by default (also in an English browser)');
     check(await cdp.eval('!!document.querySelector("#intro h1") && document.querySelector("#intro p").textContent'), 'empty state', await cdp.eval('document.querySelector("#intro p")?.textContent'));
+    check(await cdp.eval(`document.getElementById('intro').classList.contains('hello')`), 'empty state: the opening animation plays');
+    await cdp.eval(`document.querySelector('#lang button[data-l="en"]').click()`);
+    await sleep(300);
+    check(await cdp.eval(`!!document.getElementById('intro') && !document.getElementById('intro').classList.contains('hello')`), 'empty state: no replay after a language switch');
+    await cdp.eval(`document.querySelector('#lang button[data-l="sk"]').click()`);
+    await sleep(300);
     await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     check(await cdp.eval(`document.documentElement.dataset.theme === 'light' && getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'`), 'light mode by default even with a dark system');
     check(await cdp.eval(`(() => { const c = (el) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2; }; const a = [c(document.getElementById('ic-cl')), c(document.getElementById('ta')), c(document.getElementById('send'))]; return Math.max(...a) - Math.min(...a) < 1.5; })()`), 'input: icons, text and button on one axis');
@@ -163,6 +169,8 @@ async function shot(cdp, name, { width, height, dark }) {
     await sleep(800);
     check(await cdp.eval(`document.documentElement.dataset.theme === 'dark'`), 'dark mode stays after reload');
     await cdp.eval(`document.getElementById('thm').click()`);
+    // The screenshot is taken after the opening animation.
+    await sleep(1000);
     await shot(cdp, '01-prazdny-desktop-light', { width: 1280, height: 800 });
     await shot(cdp, '01-prazdny-desktop-dark', { width: 1280, height: 800, dark: true });
     await cdp.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 2, mobile: false });
@@ -400,6 +408,7 @@ async function shot(cdp, name, { width, height, dark }) {
     await cdp.eval(`document.getElementById('new').click()`);
     await sleep(600);
     check(await cdp.eval(`!!document.getElementById('intro') && !document.querySelector('.msg')`), 'new chat without confirmation');
+    check(await cdp.eval(`document.getElementById('intro').classList.contains('hello')`), 'new chat: the opening animation plays');
     await cdp.eval(`(() => { const t = document.getElementById('ta'); t.value = 'Druhý chat'; t.dispatchEvent(new Event('input')); document.getElementById('send').click(); })()`);
     await sleep(500);
     await waitFor((s) => idle(s));
