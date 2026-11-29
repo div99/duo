@@ -269,7 +269,7 @@ const findMsg = (id) => state.messages.find((m) => m.id === id);
 // duo blocks
 
 const FMT = {
-  points: '```duo\n{"verdict":"agree|disagree","points":[{"id":"P1","title":"...","status":"agree|disagree","position":"..."}]}\n```',
+  points: '```duo\n{"verdict":"agree|disagree","points":[{"id":"P1","title":"...","status":"agree|disagree","position":"...","reason":"..."}]}\n```',
   findings: '```duo\n{"findings":[{"id":"F1","severity":"high|medium|low","file":"...","line":0,"title":"...","text":"..."}]}\n```',
   triage: '```duo\n{"triage":[{"id":"F1","decision":"fix|ask|skip","reason":"...","question":"...","options":["...","..."]}]}\n```',
   status: '```duo\n{"status":"done|question","question":"...","options":["...","..."]}\n```',
@@ -305,7 +305,7 @@ function parseDuo(text, kind) {
       if (!p || typeof p !== 'object' || !itemId(p.id)) return null;
       const st = str(p.status).toLowerCase();
       if (st !== 'agree' && st !== 'disagree') return null;
-      points.push({ id: str(p.id), title: str(p.title), status: st, position: str(p.position) });
+      points.push({ id: str(p.id), title: str(p.title), status: st, position: str(p.position), reason: str(p.reason).slice(0, 500) });
     }
     const verdict = str(o.verdict).toLowerCase() === 'agree' ? 'agree' : 'disagree';
     return { verdict, points };
@@ -382,7 +382,11 @@ const statusRule = (en) => (en
 function pointResult(p, w, en) {
   const d = p.userDecision;
   if (d && d.by === 'own') return en ? `user's decision: ${d.text}` : `rozhodnutie používateľa: ${d.text}`;
-  if (d) return en ? `user's decision – as agent ${NAME[d.by]} proposed: ${p.pos[d.by] || ''}` : `rozhodnutie používateľa – podľa agenta ${NAME[d.by]}: ${p.pos[d.by] || ''}`;
+  if (d) {
+    // The reason is why the user chose this side, so the implementer gets it too.
+    const why = (p.why || {})[d.by];
+    return en ? `user's decision – as agent ${NAME[d.by]} proposed: ${p.pos[d.by] || ''}${why ? ` (reason: ${why})` : ''}` : `rozhodnutie používateľa – podľa agenta ${NAME[d.by]}: ${p.pos[d.by] || ''}${why ? ` (dôvod: ${why})` : ''}`;
+  }
   return p.final || p.pos[w.reviewer] || '';
 }
 
@@ -487,9 +491,9 @@ Posúď, či návrh spĺňa zadanie, a over ho v kóde projektu. Iba čítaj, ni
 Je to iba návrh a zmeny sa urobia až v ďalšom kroku. To, že ešte nie sú urobené, nie je chyba a neuvádzaj to ako bod.
 Rozdeľ posudok na body P1, P2, … Každý bod má krátky názov ("title").
 Pre každý bod daj "status": "agree", ak s danou časťou návrhu súhlasíš, alebo "disagree", ak ju spochybňuješ.
-Do "position" napíš krátke vysvetlenie. Pri nesúhlase napíš aj svoje riešenie a dôkaz z kódu alebo zo zadania (kedy by návrh zlyhal).
+Do "position" napíš krátke vysvetlenie. Pri nesúhlase napíš do "position" svoje riešenie a do "reason" jednu vetu, prečo: dôkaz z kódu alebo zo zadania (kedy by návrh zlyhal).
 Nesúhlas iba s tým, čo má dopad. Štýl a drobnosti nie sú dôvod na nesúhlas.
-Píš krátko: "position" sú najviac 2 vety. Neopakuj text návrhu. Okrem bloku nepíš nič.
+Píš krátko: "position" sú najviac 2 vety, "reason" jedna. Neopakuj text návrhu. Okrem bloku nepíš nič.
 "verdict" je "agree" iba vtedy, keď žiadny bod nemá status "disagree".
 Píš po slovensky.
 
@@ -500,14 +504,14 @@ ${blockRule('points')}`,
     return `Si v aplikácii DUO v roli DISKUSIA. Kolo ${round} z ${MAX_ROUNDS}.
 Diskutujeme iba o týchto sporných bodoch. Celý návrh znova neriešime.
 ${notesBlock(w, false)}
-${points.map((p) => `- ${p.id} „${p.title}“ – stanovisko agenta ${o}: ${p.pos || '(bez stanoviska)'}`).join('\n')}
+${points.map((p) => `- ${p.id} „${p.title}“ – stanovisko agenta ${o}: ${p.pos || '(bez stanoviska)'}${p.why ? ` (dôvod: ${p.why})` : ''}`).join('\n')}
 
 Ku každému bodu odpovedz raz.
 - "status": "agree" znamená, že prijímaš stanovisko agenta ${o}. Bod sa tým uzavrie.
-- "status": "disagree" znamená, že trváš na inom riešení. Do "position" napíš svoje riešenie a krátky dôvod.
+- "status": "disagree" znamená, že trváš na inom riešení. Do "position" napíš svoje riešenie a do "reason" jednu vetu, prečo.
 Súhlas daj iba vtedy, keď ťa presvedčil argument, nie preto, aby sa diskusia skončila. Pri nesúhlase uveď konkrétny dôvod z kódu (súbor a čo sa v ňom pokazí).
 Rozumný kompromis je v poriadku, ak ho vieš zdôvodniť. Iba čítaj, nič nemeň.
-Píš krátko: "position" sú najviac 2 vety. Neopakuj text druhého agenta. Okrem bloku nepíš nič.
+Píš krátko: "position" sú najviac 2 vety, "reason" jedna. Neopakuj text druhého agenta. Okrem bloku nepíš nič.
 Do bloku daj iba body ${points.map((p) => p.id).join(', ')}. Píš po slovensky.
 
 ${blockRule('points')}`;
@@ -608,9 +612,9 @@ Review whether the proposal fulfils the request and verify it against the projec
 This is only a proposal; the code is written in a later step. That it is not implemented yet is not a problem and must not be a point.
 Split the review into points P1, P2, … Each point has a short name ("title").
 For each point set "status": "agree" if you agree with that part of the proposal, or "disagree" if you dispute it.
-In "position" write a short explanation. When you disagree, also give your solution and evidence from the code or the request (when the proposal would fail).
+In "position" write a short explanation. When you disagree, write your solution in "position" and one sentence why in "reason": evidence from the code or the request (when the proposal would fail).
 Disagree only with what has an impact. Style and trivia are no reason to disagree.
-Be brief: "position" is at most 2 sentences. Do not repeat the text of the proposal. Write nothing but the block.
+Be brief: "position" is at most 2 sentences, "reason" one. Do not repeat the text of the proposal. Write nothing but the block.
 "verdict" is "agree" only when no point has the status "disagree".
 Write in English.
 
@@ -621,14 +625,14 @@ ${blockRuleEn('points')}`,
     return `You are in the DUO app in the role DISCUSSION. Round ${round} of ${MAX_ROUNDS}.
 We discuss only these disputed points. We do not discuss the whole proposal again.
 ${notesBlock(w, true)}
-${points.map((p) => `- ${p.id} "${p.title}" – position of agent ${o}: ${p.pos || '(no position)'}`).join('\n')}
+${points.map((p) => `- ${p.id} "${p.title}" – position of agent ${o}: ${p.pos || '(no position)'}${p.why ? ` (reason: ${p.why})` : ''}`).join('\n')}
 
 Reply to each point once.
 - "status": "agree" means that you accept the position of agent ${o}. This closes the point.
-- "status": "disagree" means that you insist on a different solution. In "position" write your solution and a short reason.
+- "status": "disagree" means that you insist on a different solution. In "position" write your solution and in "reason" one sentence why.
 Agree only when an argument convinced you, not to end the discussion. When you disagree, give a concrete reason from the code (the file and what breaks in it).
 A reasonable compromise is fine if you can justify it. Only read – do not change anything.
-Be brief: "position" is at most 2 sentences. Do not repeat the other agent's text. Write nothing but the block.
+Be brief: "position" is at most 2 sentences, "reason" one. Do not repeat the other agent's text. Write nothing but the block.
 Put only the points ${points.map((p) => p.id).join(', ')} in the block. Write in English.
 
 ${blockRuleEn('points')}`;
@@ -1203,7 +1207,7 @@ async function startReview(tok, dual) {
   const res = await runStep(w, R, 'reviewer', P().review({ w, dual }), { expect: 'points', auto: true });
   if (!alive(tok, w, res)) return;
   const pts = res.parsed.points;
-  w.points = pts.map((p) => ({ id: p.id, title: p.title || p.id, open: p.status === 'disagree', pos: { [R]: p.position, [w.author]: '' }, final: p.status === 'agree' ? p.position : null }));
+  w.points = pts.map((p) => ({ id: p.id, title: p.title || p.id, open: p.status === 'disagree', pos: { [R]: p.position, [w.author]: '' }, why: { [R]: p.reason, [w.author]: '' }, final: p.status === 'agree' ? p.position : null }));
   save();
   const open = w.points.filter((p) => p.open);
   if (!open.length) return askImplementer(w);
@@ -1222,7 +1226,7 @@ async function discussion(w, tok) {
       const open = openPts();
       if (!open.length) break;
       const o = other(a);
-      const prompt = P().discuss({ w, me: a, round: r, points: open.map((p) => ({ id: p.id, title: p.title, pos: p.pos[o] })) });
+      const prompt = P().discuss({ w, me: a, round: r, points: open.map((p) => ({ id: p.id, title: p.title, pos: p.pos[o], why: (p.why || {})[o] || '' })) });
       const ids = open.map((p) => p.id);
       const titles = Object.fromEntries(open.map((p) => [p.id, p.title]));
       const res = await runStep(w, a, 'discussion', prompt, { expect: 'points', auto: true, filterIds: ids, titles });
@@ -1230,6 +1234,9 @@ async function discussion(w, tok) {
       for (const rp of res.parsed.points) {
         const p = w.points.find((x) => x.id === rp.id && x.open);
         if (!p) continue;
+        p.why ||= {};
+        // A new position or a new argument replaces the old reason (an empty one too, if the position changed).
+        if (rp.position || rp.reason) p.why[a] = rp.reason;
         if (rp.status === 'agree') {
           p.open = false;
           p.final = (p.pos[o] || '') + (rp.position ? ` (${NAME[a]}: ${rp.position})` : '');
@@ -1250,7 +1257,7 @@ function showSummary(w) {
   const open = w.points.filter((p) => p.open);
   const card = push({
     kind: 'card', ctype: 'summary', n: open.length,
-    rows: open.map((p) => ({ id: p.id, title: p.title, cl: p.pos.cl || '', cx: p.pos.cx || '', picked: null, answer: null })),
+    rows: open.map((p) => ({ id: p.id, title: p.title, cl: p.pos.cl || '', cx: p.pos.cx || '', clWhy: (p.why || {}).cl || '', cxWhy: (p.why || {}).cx || '', picked: null, answer: null })),
   });
   w.waiting = 'summary';
   w.cardId = card.id;
@@ -1837,6 +1844,8 @@ async function onMessage(text, to, images = []) {
   await Promise.all(to.map((a) => runAgent(a, '', P().author({ text, me: a, dual }), { images })));
 }
 
+const OLD_PAGE = { sk: 'Stránka je zo staršej verzie DUO. Obnov ju.', en: 'This page is from an older DUO version. Reload it.' };
+
 function onDecision(body) {
   const w = state.wf;
   const card = findMsg(String(body.id || ''));
@@ -1851,22 +1860,31 @@ function onDecision(body) {
     return null;
   }
 
+  // All disputed points and the implementer are decided at once, so a choice can change until then.
   if (card.ctype === 'summary') {
-    if (w.waiting !== 'summary' || w.cardId !== card.id) return 'decisionInvalid';
-    const row = card.rows.find((r) => r.id === body.row);
-    if (!row || row.picked) return 'invalidChoice';
-    const p = w.points.find((x) => x.id === row.id);
-    if (body.value === 'cl' || body.value === 'cx') {
-      row.picked = body.value;
-      p.userDecision = { by: body.value };
-    } else if (body.value === 'own' && str(body.text)) {
-      row.picked = 'own';
-      row.answer = str(body.text).slice(0, 4000);
-      p.userDecision = { by: 'own', text: row.answer };
-    } else return 'invalidChoice';
-    p.open = false;
+    if (card.implementer || w.waiting !== 'summary' || w.cardId !== card.id) return 'decisionInvalid';
+    // A page from before the update sends one point at a time. It does not know a new error key, so it gets the text.
+    if (body.row !== undefined && body.rows === undefined) return OLD_PAGE[lang()];
+    if (!AGENTS.includes(body.value)) return 'invalidChoice';
+    const picks = new Map((Array.isArray(body.rows) ? body.rows : []).filter((x) => x && typeof x === 'object').map((x) => [String(x.row), x]));
+    const chosen = [];
+    // Rows picked earlier (chats saved by an older version) keep their choice.
+    for (const row of card.rows.filter((r) => !r.picked)) {
+      const x = picks.get(row.id);
+      if (!x) return 'decideAll';
+      if (x.value === 'cl' || x.value === 'cx') chosen.push([row, { by: x.value }]);
+      else if (x.value === 'own' && typeof x.text === 'string' && str(x.text)) chosen.push([row, { by: 'own', text: str(x.text).slice(0, 4000) }]);
+      else return 'decideAll';
+    }
+    for (const [row, d] of chosen) {
+      row.picked = d.by;
+      if (d.text) row.answer = d.text;
+      const p = w.points.find((x) => x.id === row.id);
+      if (p) { p.userDecision = d; p.open = false; }
+    }
+    card.implementer = body.value;
     upd(card);
-    if (card.rows.every((r) => r.picked)) { w.waiting = null; askImplementer(w); } else save();
+    track(implement(w, body.value, stopAuto()));
     return null;
   }
 

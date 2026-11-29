@@ -194,20 +194,46 @@ async function shot(cdp, name, { width, height, dark }) {
     await shot(cdp, '02-diskusia-desktop-light', { width: 1280, height: 900 });
     await shot(cdp, '02-diskusia-mobil-light', { width: 390, height: 844 });
 
-    // Decide the points of the summary with the buttons in the UI.
+    // Decide the points of the summary in the UI: choices can change, the implementer button sends them all.
     ctrl({ scenario: 'agree' });
+    const sumState = `(() => { const c = [...document.querySelectorAll('.card')].find(x => x.querySelector('.btns[data-impl]')); const impl = [...c.querySelectorAll('.btns[data-impl] button')]; return { picks: [...c.querySelectorAll('.btns[data-row] button.pick')].map(b => b.closest('.btns').dataset.row + ':' + b.dataset.v), own: [...c.querySelectorAll('.reply.own.pick input')].map(i => i.name), impl: impl.map(b => b.textContent.trim() + (b.disabled ? ':off' : ':on')), hint: !c.querySelector('.hint').hidden, sends: c.querySelectorAll('.reply .send').length }; })()`;
+    check(await cdp.eval(`JSON.stringify(${sumState})`) === JSON.stringify({ picks: [], own: [], impl: ['Claude:off', 'Codex:off'], hint: true, sends: 0 }), 'summary: implementer waits for all points', await cdp.eval(`JSON.stringify(${sumState})`));
+    check(await cdp.eval(`JSON.stringify([...document.querySelectorAll('.card table.sum tbody tr')].map(tr => [...tr.querySelectorAll('.why')].map(w => w.textContent)))`) === JSON.stringify([['claude má dôvod (P1).', 'codex má dôvod (P1).'], ['claude má dôvod (P2).', 'codex má dôvod (P2).']]), 'summary: the reason of each agent under its position');
+    await cdp.eval(`document.querySelector('.card .btns[data-row="P1"] button[data-v="cx"]').click()`);
     await cdp.eval(`document.querySelector('.card .btns[data-row="P1"] button[data-v="cl"]').click()`);
+    await cdp.eval(`(() => { const i = document.querySelector('.card input[name="r-P2"]'); i.value = 'Oddeľovač ; a BOM'; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
     await sleep(300);
-    await cdp.eval(`(() => { const i = document.querySelector('.card input[name="r-P2"]'); i.value = 'Oddeľovač ; a BOM'; i.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
-    await waitFor((s) => card(s, 'decision'));
-    await sleep(300);
+    check(await cdp.eval(`JSON.stringify(${sumState})`) === JSON.stringify({ picks: ['P1:cl'], own: ['r-P2'], impl: ['Claude:on', 'Codex:on'], hint: false, sends: 0 }), 'summary: a choice can change, Enter sends nothing', await cdp.eval(`JSON.stringify(${sumState})`));
+    check((await state()).messages.find((m) => m.ctype === 'summary').rows.every((r) => !r.picked), 'summary: nothing sent before the implementer');
+    check(await cdp.eval(`JSON.stringify([[...document.querySelectorAll('.card .btns[data-row] button')].map(b => b.getAttribute('aria-pressed')), document.activeElement.closest('.btns[data-impl]') ? document.activeElement.dataset.v : null])`) === JSON.stringify([['true', 'false', 'false', 'false'], 'cl']), 'summary: the choice is announced, Enter moves to the implementer', await cdp.eval(`document.activeElement.outerHTML.slice(0, 80)`));
+    // Unsent choices survive a language switch, a reload and a chat switch.
+    const draft = `JSON.stringify((() => { const c = [...document.querySelectorAll('.card')].find(x => x.querySelector('.btns[data-impl]')); return [[...c.querySelectorAll('.btns[data-row] button.pick')].map(b => b.closest('.btns').dataset.row + ':' + b.dataset.v), [...c.querySelectorAll('.reply.own input')].map(i => i.value), [...c.querySelectorAll('.btns[data-impl] button')].map(b => b.disabled)]; })())`;
+    const kept = JSON.stringify([['P1:cl'], ['', 'Oddeľovač ; a BOM'], [false, false]]);
+    await cdp.eval(`document.querySelector('#lang button[data-l="en"]').click()`);
+    await sleep(400);
+    check(await cdp.eval(draft) === kept, 'summary: the choice stays after a language switch', await cdp.eval(draft));
+    await cdp.eval(`document.querySelector('#lang button[data-l="sk"]').click()`);
+    await sleep(400);
+    await cdp.send('Page.reload');
+    await sleep(1200);
+    check(await cdp.eval(draft) === kept, 'summary: the choice stays after a reload', await cdp.eval(draft));
+    const sumChat = (await state()).chat;
+    await req('POST', '/api/new');
+    await sleep(400);
+    await req('POST', '/api/open', { id: sumChat });
+    await sleep(600);
+    check(await cdp.eval(draft) === kept, 'summary: the choice stays after switching chats', await cdp.eval(draft));
     await shot(cdp, '03-rozhodnutie-desktop-light', { width: 1280, height: 900 });
     await shot(cdp, '03-rozhodnutie-desktop-dark', { width: 1280, height: 900, dark: true });
-    await cdp.eval(`[...document.querySelectorAll('.card')].pop().querySelector('button[data-v="cl"]').click()`);
+    await cdp.eval(`[...document.querySelectorAll('.card')].pop().querySelector('.btns[data-impl] button[data-v="cl"]').click()`);
     await waitFor((s) => card(s, 'question') && idle(s));
+    const sum = (await state()).messages.find((m) => m.ctype === 'summary');
+    check(JSON.stringify([sum.rows.map((r) => [r.picked, r.answer || null]), sum.implementer]) === JSON.stringify([[['cl', null], ['own', 'Oddeľovač ; a BOM']], 'cl']), 'summary: decisions and implementer sent at once', JSON.stringify(sum.rows));
+    check(!(await state()).messages.some((m) => m.ctype === 'decision'), 'summary: no separate implementer card');
+    check(await cdp.eval(`!Object.keys(localStorage).some(k => k.startsWith('duo.draft.'))`), 'summary: the draft is removed after the decision');
     await sleep(300);
     check(await cdp.eval(`[...document.querySelectorAll('.card button.pick')].some(b => b.textContent.trim() === 'Claude')`), 'the chosen option is filled');
-    check(await cdp.eval(`(() => { const c = [...document.querySelectorAll('.card')].find(x => x.textContent.includes('Kto to urobí?')); return !!c && !c.querySelector('input') && [...c.querySelectorAll('button')].map(b => b.textContent.trim()).join('|') === 'Claude|Codex'; })()`), 'choice card: only two buttons with names');
+    check(await cdp.eval(`(() => { const c = [...document.querySelectorAll('.card')].find(x => x.querySelector('.btns[data-impl]')); return !!c && [...c.querySelectorAll('.btns[data-impl] button')].map(b => b.textContent.trim() + (b.disabled ? ':off' : '')).join('|') === 'Claude:off|Codex:off' && [...c.querySelectorAll('input')].every(i => i.disabled); })()`), 'summary after the decision: locked, implementer buttons with names');
     check(await cdp.eval(`[...document.querySelectorAll('.st')].map(s => s.className).join(',') === 'st done,st done,st done,st done,st done,st on'`), 'steps: Fixes current', await cdp.eval(`[...document.querySelectorAll('.st')].map(s => s.className + ':' + s.textContent).join(' | ')`));
     await shot(cdp, '05-otazka-desktop-light', { width: 1280, height: 900 });
     await shot(cdp, '05-otazka-desktop-dark', { width: 1280, height: 900, dark: true });

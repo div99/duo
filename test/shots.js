@@ -99,15 +99,15 @@ async function shot(cdp, name, { width, height, dark }) {
     ctrl({ scenario: 'stuck', pretty: true });
     const author = (await state()).messages.find((m) => m.kind === 'agent');
     await req('POST', '/api/review', { id: author.id });
-    const sum = await waitFor((s) => idle(s) && card(s, 'summary'));
-    await req('POST', '/api/decision', { id: sum.id, row: 'P1', value: 'cx' });
-    await req('POST', '/api/decision', { id: sum.id, row: 'P2', value: 'own', text: LANG === 'en' ? 'Default ; with BOM, optional comma.' : 'Predvolene ; s BOM, voliteľne čiarka.' });
-    const dec = await waitFor((s) => card(s, 'decision'));
+    await waitFor((s) => idle(s) && card(s, 'summary'));
+    // The choices are made in the page; the implementer button sends them.
+    const own = LANG === 'en' ? 'Default ; with BOM, optional comma.' : 'Predvolene ; s BOM, voliteľne čiarka.';
+    await cdp.eval(`(() => { const c = [...document.querySelectorAll('.card')].pop(); c.querySelector('.btns[data-row="P1"] button[data-v="cx"]').click(); const i = c.querySelector('input[name="r-P2"]'); i.value = ${JSON.stringify(own)}; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
     await sleep(400);
     await shot(cdp, `${LANG}-decision-desktop-light`, { width: 1280, height: 900 });
 
     ctrl({ scenario: 'agree', pretty: true });
-    await req('POST', '/api/decision', { id: dec.id, value: 'cl' });
+    await cdp.eval(`[...document.querySelectorAll('.card')].pop().querySelector('.btns[data-impl] button[data-v="cl"]').click()`);
     const q = await waitFor((s) => idle(s) && card(s, 'question'));
     await sleep(400);
     await shot(cdp, `${LANG}-question-desktop-dark`, { width: 1280, height: 900, dark: true });
