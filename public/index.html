@@ -1126,7 +1126,7 @@ function applySummary(el, m) {
   for (const r of m.rows) {
     const inp = el.querySelector(`input[name="r-${CSS.escape(r.id)}"]`);
     const v = r.picked || sel[r.id] || null;
-    el.querySelectorAll(`.btns[data-row="${CSS.escape(r.id)}"] button`).forEach((b) => b.classList.toggle('pick', b.dataset.v === v));
+    el.querySelectorAll(`.btns[data-row="${CSS.escape(r.id)}"] button`).forEach((b) => { b.classList.toggle('pick', b.dataset.v === v); b.setAttribute('aria-pressed', String(b.dataset.v === v)); });
     if (inp) inp.closest('.reply').classList.toggle('pick', v === 'own');
     if (!r.picked && !(v === 'cl' || v === 'cx' || (v === 'own' && inp && inp.value.trim()))) ready = false;
   }
@@ -1159,7 +1159,16 @@ function bindSummary(el, m, decide) {
       else if (el._sel[row] === 'own') delete el._sel[row];
       applySummary(el, m);
     });
-    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) e.preventDefault(); });
+    // Enter keeps the text as the choice and moves on: to an undecided point (the next one first), then to the implementer.
+    inp.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || e.isComposing) return;
+      e.preventDefault();
+      if (!inp.value.trim()) return;
+      const open = (r) => !r.picked && !el._sel[r.id];
+      const later = m.rows.slice(m.rows.findIndex((r) => r.id === row) + 1).find(open) || m.rows.find(open);
+      const next = later ? el.querySelector(`.btns[data-row="${CSS.escape(later.id)}"] button:not(:disabled)`) : el.querySelector('.btns[data-impl] button:not(:disabled)');
+      if (next) next.focus();
+    });
   });
   el.querySelectorAll('.btns[data-impl] button[data-v]').forEach((b) => b.addEventListener('click', async () => {
     const rows = m.rows.filter((r) => !r.picked).map((r) => {

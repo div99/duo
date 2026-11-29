@@ -372,6 +372,8 @@ async function setProject() {
       { id: sum.id, value: 'nikto', rows: [{ row: 'P1', value: 'cl' }, { row: 'P2', value: 'cx' }] },
     ];
     eq(await Promise.all(bad.map(async (b) => { const r = await decide(b); return [r.status, r.json.error]; })), [[409, 'decideAll'], [409, 'decideAll'], [409, 'decideAll'], [409, 'invalidChoice']], 'refused');
+    const old = await decide({ id: sum.id, row: 'P1', value: 'cl' });
+    eq([old.status, old.json.error], [409, 'Stránka je zo staršej verzie DUO. Obnov ju.'], 'a page from before the update is asked to reload');
     s = await state();
     eq([lastCard(s, 'summary').rows.map((r) => r.picked), lastCard(s, 'summary').implementer, s.wf.step], [[null, null], undefined, 2], 'nothing decided yet');
     ctrl({ scenario: 'agree' });

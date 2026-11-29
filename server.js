@@ -1231,9 +1231,8 @@ async function discussion(w, tok) {
         const p = w.points.find((x) => x.id === rp.id && x.open);
         if (!p) continue;
         p.why ||= {};
-        // A new position replaces the old reason, which may not fit it.
-        if (rp.position) p.why[a] = rp.reason;
-        else if (rp.reason) p.why[a] = rp.reason;
+        // A new position or a new argument replaces the old reason (an empty one too, if the position changed).
+        if (rp.position || rp.reason) p.why[a] = rp.reason;
         if (rp.status === 'agree') {
           p.open = false;
           p.final = (p.pos[o] || '') + (rp.position ? ` (${NAME[a]}: ${rp.position})` : '');
@@ -1841,6 +1840,8 @@ async function onMessage(text, to, images = []) {
   await Promise.all(to.map((a) => runAgent(a, '', P().author({ text, me: a, dual }), { images })));
 }
 
+const OLD_PAGE = { sk: 'Stránka je zo staršej verzie DUO. Obnov ju.', en: 'This page is from an older DUO version. Reload it.' };
+
 function onDecision(body) {
   const w = state.wf;
   const card = findMsg(String(body.id || ''));
@@ -1858,6 +1859,8 @@ function onDecision(body) {
   // All disputed points and the implementer are decided at once, so a choice can change until then.
   if (card.ctype === 'summary') {
     if (card.implementer || w.waiting !== 'summary' || w.cardId !== card.id) return 'decisionInvalid';
+    // A page from before the update sends one point at a time. It does not know a new error key, so it gets the text.
+    if (body.row !== undefined && body.rows === undefined) return OLD_PAGE[lang()];
     if (!AGENTS.includes(body.value)) return 'invalidChoice';
     const picks = new Map((Array.isArray(body.rows) ? body.rows : []).filter((x) => x && typeof x === 'object').map((x) => [String(x.row), x]));
     const chosen = [];

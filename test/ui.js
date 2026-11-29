@@ -205,6 +205,7 @@ async function shot(cdp, name, { width, height, dark }) {
     await sleep(300);
     check(await cdp.eval(`JSON.stringify(${sumState})`) === JSON.stringify({ picks: ['P1:cl'], own: ['r-P2'], impl: ['Claude:on', 'Codex:on'], hint: false, sends: 0 }), 'summary: a choice can change, Enter sends nothing', await cdp.eval(`JSON.stringify(${sumState})`));
     check((await state()).messages.find((m) => m.ctype === 'summary').rows.every((r) => !r.picked), 'summary: nothing sent before the implementer');
+    check(await cdp.eval(`JSON.stringify([[...document.querySelectorAll('.card .btns[data-row] button')].map(b => b.getAttribute('aria-pressed')), document.activeElement.closest('.btns[data-impl]') ? document.activeElement.dataset.v : null])`) === JSON.stringify([['true', 'false', 'false', 'false'], 'cl']), 'summary: the choice is announced, Enter moves to the implementer', await cdp.eval(`document.activeElement.outerHTML.slice(0, 80)`));
     await shot(cdp, '03-rozhodnutie-desktop-light', { width: 1280, height: 900 });
     await shot(cdp, '03-rozhodnutie-desktop-dark', { width: 1280, height: 900, dark: true });
     await cdp.eval(`[...document.querySelectorAll('.card')].pop().querySelector('.btns[data-impl] button[data-v="cl"]').click()`);
