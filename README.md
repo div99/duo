@@ -43,7 +43,7 @@ DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-clic
 1. **Choose a project** – click the path at the top.
 2. **Write what you want** – to one agent or both. It is an ordinary chat.
 3. **Implement, or ask for a review** – there are two buttons under a proposal (if the agent asks something, reply with a message). **Implement** writes the code right away, and you can ask for a code check afterwards. **Ask to review** sends it to the other agent and continues like this:
-4. **Decide** – the agents discuss disputed points for at most 3 rounds. If they do not agree, you choose or write your own solution for each point; you can change your mind until you pick who does it.
+4. **Decide** – the agents discuss disputed points for at most 3 rounds. If they do not agree, you see each agent's position with its reason and choose or write your own solution for each point; you can change your mind until you pick who does it.
 5. **Choose who does it** – the other one checks the changes. Problems get fixed and the fixes are checked once more. If the agent has a question, DUO waits for your answer. If no file was changed, you can reply and it tries again.
 6. **Commit or revert** – at the end you can view the changes and commit them right from DUO (with or without a push), or revert them. The card says whether the code was checked and lists the findings that stayed open.
 

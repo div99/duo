@@ -160,6 +160,7 @@ textarea:focus-visible{outline:none}
 .reply input:disabled{color:var(--mute)}
 .sum{width:100%;border-collapse:collapse;font-size:14px}
 .sum th,.sum td{text-align:left;padding:8px 10px;border-top:1px solid var(--line);vertical-align:top}
+.sum .why{font-size:13px;color:var(--mute);margin-top:4px}
 .sum th{font-size:12px;color:var(--mute);font-weight:600;border-top:0}
 .health{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
 .hp{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
@@ -1058,7 +1059,7 @@ function updateCard(el, m) {
     // Choices stay local and can change; the implementer button sends all of them at once.
     const final = summaryFinal(m);
     h = `<p><b>${esc(T().summary(m.n))}</b> ${esc(T().decide)}</p>`;
-    h += `<table class="sum stack"><thead><tr><th>${esc(T().point)}</th><th>Claude</th><th>Codex</th></tr></thead><tbody>${m.rows.map((r) => `<tr><td data-l="${esc(T().point)}"><span class="pidc">${esc(r.id)}</span>${esc(r.title)}</td><td data-l="Claude">${esc(r.cl)}</td><td data-l="Codex">${esc(r.cx)}</td></tr>`).join('')}</tbody></table>`;
+    h += `<table class="sum stack"><thead><tr><th>${esc(T().point)}</th><th>Claude</th><th>Codex</th></tr></thead><tbody>${m.rows.map((r) => `<tr><td data-l="${esc(T().point)}"><span class="pidc">${esc(r.id)}</span>${esc(r.title)}</td><td data-l="Claude">${esc(r.cl)}${whyHtml(r.clWhy)}</td><td data-l="Codex">${esc(r.cx)}${whyHtml(r.cxWhy)}</td></tr>`).join('')}</tbody></table>`;
     for (const r of m.rows) {
       const done = final || !!r.picked;
       if (m.rows.length > 1) h += `<div class="lab">${esc(r.id)} ${esc(r.title)}</div>`;
@@ -1113,6 +1114,8 @@ function updateCard(el, m) {
 }
 
 const AGENTS_UI = ['cl', 'cx'];
+// Why an agent insists on its position (empty in older chats).
+const whyHtml = (t) => (t ? `<div class="why">${esc(t)}</div>` : '');
 const summaryFinal = (m) => !!m.implementer || m.rows.every((r) => r.picked);
 
 // Summary card: the choice of each point (el._sel) and whether everything is decided.

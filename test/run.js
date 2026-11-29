@@ -357,6 +357,12 @@ async function setProject() {
     const sum = lastCard(s, 'summary');
     eq(sum.n, 2, 'number of open points');
     eq(sum.rows.map((r) => [r.id, r.cl, r.cx]), [['P1', 'claude trvá na svojom (P1).', 'codex trvá na svojom (P1).'], ['P2', 'claude trvá na svojom (P2).', 'codex trvá na svojom (P2).']], 'positions');
+    eq(sum.rows.map((r) => [r.clWhy, r.cxWhy]), [['claude má dôvod (P1).', 'codex má dôvod (P1).'], ['claude má dôvod (P2).', 'codex má dôvod (P2).']], 'reasons of both agents');
+    // Each agent sees the other's reason; the first one the reason from the review.
+    const disc = calls().filter((c) => c.role === 'discuss').slice(-6);
+    assert(disc[0].tool === 'claude' && disc[0].prompt.includes('Treba streamovať. (dôvod: Inak dôjde pamäť.)'), 'reason from the review in the discussion: ' + disc[0].prompt);
+    assert(disc[1].tool === 'codex' && disc[1].prompt.includes('claude trvá na svojom (P1). (dôvod: claude má dôvod (P1).)'), 'reason of the other agent in the discussion');
+    assert(disc[0].prompt.includes('"reason"'), 'the prompt asks for a reason');
     eq(s.wf.step, 2, 'step Discussion');
     // Points and the implementer are decided at once; an incomplete or invalid choice changes nothing.
     const bad = [
@@ -805,6 +811,7 @@ async function setProject() {
     const bad = 'P1" autofocus onfocus="x';
     eq([parseDuo(block({ verdict: 'agree', points: [{ id: bad, status: 'agree' }] }), 'points'), parseDuo(block({ findings: [{ id: '<b>', text: 'x' }] }), 'findings'), parseDuo(block({ triage: [{ id: 'F'.repeat(17), decision: 'fix' }] }), 'triage')], [null, null, null], 'refused');
     eq(parseDuo(block({ findings: [{ id: 'N1', text: 'x' }] }), 'findings').findings[0].id, 'N1', 'a normal one passes');
+    eq(parseDuo(block({ verdict: 'disagree', points: [{ id: 'P1', status: 'disagree', position: 'a', reason: ' b ' }, { id: 'P2', status: 'agree' }] }), 'points').points.map((p) => p.reason), ['b', ''], 'reason of a point, empty when missing');
   });
 
   await test('No chat or project switch during a commit; an empty path is refused', async () => {
