@@ -1136,7 +1136,38 @@ function applySummary(el, m) {
   if (hint) hint.hidden = final || ready;
 }
 
+// Unsent choices of a summary card survive a language or chat switch and a reload (only in this browser).
+const draftKey = (m) => `duo.draft.${S.chat}.${m.id}`;
+function readDraft(m) {
+  try { const d = JSON.parse(localStorage.getItem(draftKey(m))); return d && typeof d === 'object' ? d : null; } catch { return null; }
+}
+function saveDraft(el, m) {
+  const sel = {}, text = {};
+  for (const r of m.rows.filter((x) => !x.picked)) {
+    const inp = el.querySelector(`input[name="r-${CSS.escape(r.id)}"]`);
+    if (el._sel[r.id]) sel[r.id] = el._sel[r.id];
+    if (inp && inp.value) text[r.id] = inp.value;
+  }
+  try {
+    if (Object.keys(sel).length || Object.keys(text).length) localStorage.setItem(draftKey(m), JSON.stringify({ sel, text }));
+    else localStorage.removeItem(draftKey(m));
+  } catch { /* the choice stays only on the page */ }
+}
+
 function bindSummary(el, m, decide) {
+  if (summaryFinal(m)) {
+    try { localStorage.removeItem(draftKey(m)); } catch { /* nothing to remove */ }
+  } else if (!el._sel) {
+    // A new element (reload, other chat or language): take the saved draft.
+    el._sel = {};
+    const d = readDraft(m);
+    for (const r of d ? m.rows.filter((x) => !x.picked) : []) {
+      const v = d.sel && d.sel[r.id], t = d.text && d.text[r.id];
+      const inp = el.querySelector(`input[name="r-${CSS.escape(r.id)}"]`);
+      if (inp && typeof t === 'string' && !inp.value) inp.value = t;
+      if (v === 'cl' || v === 'cx' || (v === 'own' && inp && inp.value.trim())) el._sel[r.id] = v;
+    }
+  }
   el._sel ||= {};
   if (!summaryFinal(m)) {
     // An own decision typed before a re-render counts as chosen.
@@ -1151,6 +1182,7 @@ function bindSummary(el, m, decide) {
     const inp = el.querySelector(`input[name="r-${CSS.escape(row)}"]`);
     if (inp) inp.value = '';
     applySummary(el, m);
+    saveDraft(el, m);
   }));
   el.querySelectorAll('.reply.own input').forEach((inp) => {
     const row = inp.name.slice(2);
@@ -1158,6 +1190,7 @@ function bindSummary(el, m, decide) {
       if (inp.value.trim()) el._sel[row] = 'own';
       else if (el._sel[row] === 'own') delete el._sel[row];
       applySummary(el, m);
+      saveDraft(el, m);
     });
     // Enter keeps the text as the choice and moves on: to an undecided point (the next one first), then to the implementer.
     inp.addEventListener('keydown', (e) => {
@@ -1253,6 +1286,8 @@ $('hlist').addEventListener('click', async (e) => {
     if (!confirm(T().delConfirm(chatTitle(c).slice(0, 60)))) return;
     const r = await api('/api/delete', { id: c.id });
     if (!r.ok) alert(r.error);
+    // Unsent choices of a deleted chat are not needed.
+    else { try { Object.keys(localStorage).filter((k) => k.startsWith(`duo.draft.${c.id}.`)).forEach((k) => localStorage.removeItem(k)); } catch { /* nothing to remove */ } }
     return;
   }
   if (c.id !== S.chat) {
