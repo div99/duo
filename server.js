@@ -382,7 +382,11 @@ const statusRule = (en) => (en
 function pointResult(p, w, en) {
   const d = p.userDecision;
   if (d && d.by === 'own') return en ? `user's decision: ${d.text}` : `rozhodnutie používateľa: ${d.text}`;
-  if (d) return en ? `user's decision – as agent ${NAME[d.by]} proposed: ${p.pos[d.by] || ''}` : `rozhodnutie používateľa – podľa agenta ${NAME[d.by]}: ${p.pos[d.by] || ''}`;
+  if (d) {
+    // The reason is why the user chose this side, so the implementer gets it too.
+    const why = (p.why || {})[d.by];
+    return en ? `user's decision – as agent ${NAME[d.by]} proposed: ${p.pos[d.by] || ''}${why ? ` (reason: ${why})` : ''}` : `rozhodnutie používateľa – podľa agenta ${NAME[d.by]}: ${p.pos[d.by] || ''}${why ? ` (dôvod: ${why})` : ''}`;
+  }
   return p.final || p.pos[w.reviewer] || '';
 }
 
@@ -1869,7 +1873,7 @@ function onDecision(body) {
       const x = picks.get(row.id);
       if (!x) return 'decideAll';
       if (x.value === 'cl' || x.value === 'cx') chosen.push([row, { by: x.value }]);
-      else if (x.value === 'own' && str(x.text)) chosen.push([row, { by: 'own', text: str(x.text).slice(0, 4000) }]);
+      else if (x.value === 'own' && typeof x.text === 'string' && str(x.text)) chosen.push([row, { by: 'own', text: str(x.text).slice(0, 4000) }]);
       else return 'decideAll';
     }
     for (const [row, d] of chosen) {
