@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node server.js",
-    "test": "node test/run.js",
+    "test": "node --test test/platform.js && node test/run.js",
     "test:ui": "node test/ui.js",
     "shots": "node test/shots.js sk && node test/shots.js en"
   },

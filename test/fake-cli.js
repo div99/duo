@@ -43,7 +43,7 @@ const role =
   /v roli IMPLEMENTUJÚCI|in the role IMPLEMENTER/.test(prompt) ? 'implement' : 'free';
 
 if (process.env.DUO_FAKE_LOG) {
-  fs.appendFileSync(process.env.DUO_FAKE_LOG, JSON.stringify({ tool, role, write, sid, args: args.slice(0, -1), prompt, cwd: process.cwd() }) + '\n');
+  fs.appendFileSync(process.env.DUO_FAKE_LOG, JSON.stringify({ tool, role, write, sid, args: args.slice(0, -1), prompt, cwd: process.cwd(), pid: process.pid }) + '\n');
 }
 
 if (scenario === 'cxfail' && tool === 'codex' && role === 'author') {

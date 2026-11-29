@@ -257,7 +257,8 @@ textarea:focus-visible{outline:none}
 .steps:empty{display:none}
 /* During a workflow in a narrower window, tool versions give way to the steps (a missing tool stays visible). */
 @media(min-width:601px) and (max-width:1520px){.top:has(.st) .hp:not(.bad){display:none}}
-.proj{display:flex;align-items:center;gap:4px;max-width:34%;flex:0 1 auto}
+.proj{display:flex;align-items:center;gap:4px;max-width:34%;min-width:0;flex:0 1 auto}
+@container app (min-width:1001px){.top:has(.st) .proj{flex:1 1 0}.top:has(.st) .steps{flex:1 0 auto}}
 .health{flex:none}
 .proj>span{flex:none;margin-right:3px}
 .steps{scrollbar-width:none}.steps::-webkit-scrollbar{display:none}
@@ -418,10 +419,10 @@ const I18N = {
     },
     api: {
       decisionInvalid: 'Rozhodnutie už neplatí.', invalidChoice: 'Neplatná voľba.', decideAll: 'Najprv rozhodni všetky body.', cannotReview: 'Túto odpoveď sa nedá posúdiť.', missingText: 'Chýba text alebo príjemca.',
-      pickerOpen: 'Okno na výber priečinka je už otvorené.', pickerMacOnly: 'Výber priečinka funguje iba na macOS.', pickerFail: 'Okno na výber priečinka sa nepodarilo otvoriť.',
+      pickerOpen: 'Okno na výber priečinka je už otvorené.', pickerUnsupported: 'Výber priečinka funguje na macOS a Windowse.', pickerFail: 'Okno na výber priečinka sa nepodarilo otvoriť.',
       folderMissing: 'Priečinok neexistuje.', notFolder: 'Toto nie je priečinok.', noServer: 'Server neodpovedá.',
       nothingToResume: 'Nie je v čom pokračovať.', nothingToUndo: 'Nie je čo vrátiť.', undoMissing: 'Záloha na vrátenie už neexistuje.', undoHead: 'Od úlohy pribudol alebo sa zmenil komit, zmeny sa nedajú bezpečne vrátiť.', undoChanged: 'Tieto súbory sa po úlohe zmenili, preto sa nič nevrátilo:', undoFail: 'Zmeny sa nepodarilo vrátiť.',
-      switching: 'Práve sa prepína chat, skús to znova.', nothingToCommit: 'V týchto súboroch nie je čo komitnúť.', nothingToPush: 'Nie je čo pushnúť.', commitNoMessage: 'Chýba správa komitu.', commitBusy: 'Počkaj, kým agent skončí.', commitFail: 'Komit sa nepodaril.', terminalMacOnly: 'Otvorenie Terminálu funguje iba na macOS.', terminalFail: 'Terminál sa nepodarilo otvoriť.', chatMissing: 'Chat sa nenašiel.',
+      switching: 'Práve sa prepína chat, skús to znova.', nothingToCommit: 'V týchto súboroch nie je čo komitnúť.', nothingToPush: 'Nie je čo pushnúť.', commitNoMessage: 'Chýba správa komitu.', commitBusy: 'Počkaj, kým agent skončí.', commitFail: 'Komit sa nepodaril.', terminalUnsupported: 'Otvorenie terminálu funguje na macOS a Windowse.', terminalFail: 'Terminál sa nepodarilo otvoriť.', chatMissing: 'Chat sa nenašiel.',
       imageType: 'Podporované sú obrázky PNG, JPG, GIF a WebP.', imageTooBig: 'Obrázok je väčší ako 10 MB.',
     },
   },
@@ -479,10 +480,10 @@ const I18N = {
     },
     api: {
       decisionInvalid: 'This decision is no longer valid.', invalidChoice: 'Invalid choice.', decideAll: 'Decide all points first.', cannotReview: 'This answer cannot be reviewed.', missingText: 'Missing text or recipient.',
-      pickerOpen: 'The folder picker is already open.', pickerMacOnly: 'The folder picker works only on macOS.', pickerFail: 'Could not open the folder picker.',
+      pickerOpen: 'The folder picker is already open.', pickerUnsupported: 'The folder picker works on macOS and Windows.', pickerFail: 'Could not open the folder picker.',
       folderMissing: 'The folder does not exist.', notFolder: 'This is not a folder.', noServer: 'The server does not respond.',
       nothingToResume: 'There is nothing to continue.', nothingToUndo: 'There is nothing to revert.', undoMissing: 'The backup for reverting no longer exists.', undoHead: 'A commit was added or changed since the task, the changes cannot be reverted safely.', undoChanged: 'These files changed after the task, so nothing was reverted:', undoFail: 'Could not revert the changes.',
-      switching: 'The chat is being switched, try again.', nothingToCommit: 'There is nothing to commit in these files.', nothingToPush: 'There is nothing to push.', commitNoMessage: 'The commit message is missing.', commitBusy: 'Wait until the agent finishes.', commitFail: 'The commit failed.', terminalMacOnly: 'Opening Terminal works only on macOS.', terminalFail: 'Could not open Terminal.', chatMissing: 'The chat was not found.',
+      switching: 'The chat is being switched, try again.', nothingToCommit: 'There is nothing to commit in these files.', nothingToPush: 'There is nothing to push.', commitNoMessage: 'The commit message is missing.', commitBusy: 'Wait until the agent finishes.', commitFail: 'The commit failed.', terminalUnsupported: 'Opening a terminal works on macOS and Windows.', terminalFail: 'Could not open Terminal.', chatMissing: 'The chat was not found.',
       imageType: 'Supported images are PNG, JPG, GIF and WebP.', imageTooBig: 'The image is larger than 10 MB.',
     },
   },
@@ -1409,7 +1410,7 @@ function treeNodes() {
 }
 
 function renderFiles() {
-  $('filesName').textContent = String(S.project || '').split('/').filter(Boolean).pop() || S.projectLabel;
+  $('filesName').textContent = String(S.project || '').split(/[\\/]/).filter(Boolean).pop() || S.projectLabel;
   $('filesName').title = S.projectLabel;
   const byName = (a, b) => a.localeCompare(b);
   const walk = (node, depth) => {
@@ -1498,7 +1499,7 @@ $('tree').addEventListener('click', async (e) => {
 // ---------- message input ----------
 function grow() { ta.style.height = 'auto'; ta.style.height = Math.max(36, Math.min(ta.scrollHeight, 120)) + 'px'; sendBtn.disabled = !ta.value.trim() && !S.att.length; }
 
-// Images pasted with Cmd+V: uploaded to the server, a preview appears above the text.
+// Images pasted with Cmd+V / Ctrl+V: uploaded to the server, a preview appears above the text.
 const X_SVG = '<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
 function renderAtt() {
   const box = $('att');

@@ -15,17 +15,20 @@
 
 You need:
 
-- macOS and Node.js 18 or newer
+- Windows or macOS, Node.js 18 or newer, and Git
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) logged in with a subscription (the `claude` command)
 - [Codex CLI](https://github.com/openai/codex) logged in with `codex login`
 
 ```bash
 git clone https://github.com/div99/duo.git
 cd duo
-./start.command
 ```
 
-DUO opens in the browser at <http://127.0.0.1:4545>. Next time, just double-click `start.command` in Finder. There is nothing else to install and you need no API keys. The interface starts in Slovak – switch it with **SK | EN** in the top bar.
+On **Windows**, double-click `start.cmd` in Explorer (or run `.\start.cmd` in PowerShell). On **macOS**, run `./start.command` or double-click it in Finder.
+
+DUO opens in the browser at <http://127.0.0.1:4545>. Keep the terminal window open; stop the server with `Ctrl+C`. There is nothing else to install and you need no API keys. The interface starts in Slovak – switch it with **SK | EN** in the top bar.
+
+On Windows, use a normal terminal under the account where you logged in to Claude Code and Codex. The launcher does not need administrator privileges. A restricted sandbox can block agent subprocesses with `spawn EPERM`. Native CLI executables and the standard npm installations are supported. The folder picker uses Windows PowerShell and the terminal button opens PowerShell in the project folder.
 
 ### App in the Dock (optional)
 
@@ -58,11 +61,11 @@ Whatever you write while a task is in progress reaches the agents in its next st
 - **Revert changes** works in git, until you commit and while the files have not changed since. Files ignored by git are not backed up.
 - **History:** **+** starts a new chat and keeps the old one. Find it under the clock button at the top left, where you can search the message texts and delete chats.
 - **Every chat belongs to one project.** Changing the project starts a new chat.
-- **Notifications:** when an agent finishes or waits for you and DUO is not in front, macOS notifies you.
+- **Notifications:** when an agent finishes or waits for you and DUO is not in front, the browser notifies you if you allowed notifications; the macOS app uses native notifications.
 - **Model and usage:** each answer shows which model wrote it and how many tokens it took.
 - **Files and changes:** the button at the top right opens the project tree and uncommitted git changes. Read only.
 - **Terminal:** the `>_` icon next to the path opens it in the project folder.
-- **Screenshots** go into a message with `Cmd+V`.
+- **Screenshots** go into a message with `Ctrl+V` on Windows or `Cmd+V` on macOS.
 - **Language and look:** Slovak or English, light or dark mode.
 - **Local:** DUO runs on your computer and saves chats in the `data/` folder. Messages to the agents go through their services (Anthropic, OpenAI).
 - **Billing:** your subscription is used. `ANTHROPIC_API_KEY` is not passed to `claude`.
@@ -73,7 +76,7 @@ Whatever you write while a task is in progress reaches the agents in its next st
 
 | Command | What it does |
 |---|---|
-| `npm test` | server tests |
+| `npm test` | platform and server tests (stand-in CLIs, no subscription usage) |
 | `npm run test:ui` | interface tests in Chrome |
 | `npm run shots` | new screenshots into `docs/` |
 

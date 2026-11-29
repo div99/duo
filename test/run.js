@@ -1,4 +1,5 @@
 'use strict';
+require('./git-env');
 // DUO tests with stand-in CLIs (test/bin). Run: node test/run.js
 // They do not use the real claude or codex and change no real project.
 
@@ -35,7 +36,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function startServer(extra = {}) {
   return new Promise((resolve, reject) => {
     const env = { ...process.env, DUO_HOME: HOME_DIR, DUO_PORT: String(PORT), DUO_NO_OPEN: '1', DUO_NO_ICONS: '1', DUO_BIN_DIR: path.join(__dirname, 'bin'), DUO_FAKE_LOG: LOG, DUO_FAKE_CTRL: CTRL, CODEX_HOME: path.join(TMP, 'codex'), ...extra };
-    const p = spawn(process.execPath, [path.join(ROOT, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+    const p = spawn(process.execPath, [path.join(ROOT, 'server.js')], { env, stdio: ['ignore', 'pipe', 'pipe', 'ipc'] });
     let out = '';
     const t = setTimeout(() => reject(new Error('server did not start: ' + out)), 5000);
     p.stdout.on('data', (d) => { out += d; if (/already running/.test(out)) { clearTimeout(t); reject(new Error('port ' + PORT + ' is in use')); } else if (/running at/.test(out)) { clearTimeout(t); resolve(p); } });
@@ -44,7 +45,7 @@ function startServer(extra = {}) {
   });
 }
 function stopServer(p) {
-  return new Promise((r) => { if (!p || p.exitCode !== null) return r(); p.on('exit', r); p.kill('SIGTERM'); });
+  return new Promise((r) => { if (!p || p.exitCode !== null || p.signalCode !== null) return r(); p.once('exit', r); p.send('shutdown'); });
 }
 
 function req(method, p, body, headers = {}, host = '127.0.0.1') {
@@ -122,7 +123,9 @@ async function setProject() {
   server = await startServer();
 
   await test('1. Server listens only on 127.0.0.1 (test on port ' + PORT + ', default 4545)', async () => {
-    const lsof = execFileSync('lsof', ['-nP', '-a', '-p', String(server.pid), '-iTCP', '-sTCP:LISTEN']).toString();
+    const lsof = process.platform === 'win32'
+      ? execFileSync('netstat', ['-ano']).toString().split('\n').filter((line) => new RegExp('\\s' + server.pid + '\\s*$').test(line) && line.includes('LISTENING')).join('\n').replace(/\s+0\.0\.0\.0:0/g, '')
+      : execFileSync('lsof', ['-nP', '-a', '-p', String(server.pid), '-iTCP', '-sTCP:LISTEN']).toString();
     assert(lsof.includes('127.0.0.1:' + PORT), 'lsof: ' + lsof);
     assert(!/\*:\d+|0\.0\.0\.0|\[::\]/.test(lsof), 'also listens on other addresses: ' + lsof);
     const lan = Object.values(os.networkInterfaces()).flat().find((i) => i && i.family === 'IPv4' && !i.internal);
@@ -653,7 +656,7 @@ async function setProject() {
     eq([saved.v, saved.current, saved.messages], [2, s.chat, undefined], 'new state.json');
   });
 
-  await test('Folder picker (macOS window) sets the project', async () => {
+  await test('Folder picker sets the project', async () => {
     await stopServer(server);
     const picked = path.join(TMP, 'picked');
     fs.mkdirSync(picked, { recursive: true });
@@ -701,7 +704,7 @@ async function setProject() {
     const plain = path.join(TMP, 'no-git');
     fs.mkdirSync(path.join(plain, 'dnu'), { recursive: true });
     fs.writeFileSync(path.join(plain, 'dnu', 'a.txt'), 'a');
-    fs.symlinkSync('/etc', path.join(plain, 'von'));
+    fs.symlinkSync(TMP, path.join(plain, 'von'), process.platform === 'win32' ? 'junction' : 'dir');
     eq((await post('/api/project', { path: plain })).status, 200, 'project');
     const top = (await req('GET', '/api/files')).json;
     eq([top.git, top.files.map((f) => [f.path, !!f.dir]).sort()], [false, [['dnu', true], ['von', false]]], 'top level');
@@ -918,7 +921,8 @@ async function setProject() {
     assert(!calls().slice(before).find((c) => c.role === 'recheck').args.some((a) => a.includes(id)), 'codex already got it with the message');
   });
 
-  await test('A change of file permissions only is detected', async () => {
+  // Windows has no POSIX executable bit.
+  if (process.platform !== 'win32') await test('A change of file permissions only is detected', async () => {
     ctrl({ scenario: 'agree', chmod: ['script.sh'] });
     const r = await toDone('permissions', (git, p) => {
       fs.writeFileSync(path.join(p, 'script.sh'), 'a\n'); git('add', '.'); git('commit', '-qm', 'skript');
@@ -1063,16 +1067,16 @@ async function setProject() {
     assert(p.includes('SECOND-TASK') && !p.includes('Úloha.'), 'only the new task: ' + p.slice(0, 600));
   });
 
-  await test('Closing Terminal (SIGHUP) ends the server and the agent', async () => {
+  await test('Graceful shutdown ends the server and the agent (SIGHUP on macOS, IPC on Windows)', async () => {
     ctrl({ scenario: 'agree', delay: 5000 });
     await post('/api/new');
+    const before = calls().length;
     await msg('Dlhá úloha.', ['cl']);
-    await waitFor((s) => s.busy.cl, 4000, 'running');
-    await sleep(200);
-    const agents = () => { try { return execFileSync('pgrep', ['-P', String(server.pid)]).toString().trim().split('\n'); } catch { return []; } };
-    const pids = agents();
+    await waitFor((s) => s.busy.cl && calls().length > before, 4000, 'running');
+    const pids = calls().slice(before).map((c) => c.pid);
     assert(pids.length, 'agent running');
-    await new Promise((r) => { server.once('exit', r); server.kill('SIGHUP'); });
+    if (process.platform === 'win32') await stopServer(server);
+    else await new Promise((r) => { server.once('exit', r); server.kill('SIGHUP'); });
     await sleep(700);
     const alive = pids.filter((p) => { try { process.kill(Number(p), 0); return true; } catch { return false; } });
     eq(alive, [], 'the agent did not survive');
@@ -1442,7 +1446,7 @@ async function setProject() {
     await stopServer(server);
     const fakeHome = path.join(TMP, 'home');
     fs.mkdirSync(fakeHome, { recursive: true });
-    server = await startServer({ HOME: fakeHome, PATH: '/usr/bin:/bin', DUO_BIN_DIR: path.join(TMP, 'empty') });
+    server = await startServer({ HOME: fakeHome, USERPROFILE: fakeHome, APPDATA: fakeHome, LOCALAPPDATA: fakeHome, PATH: process.platform === 'win32' ? fakeHome : '/usr/bin:/bin', DUO_BIN_DIR: path.join(TMP, 'empty') });
     const start = (await state()).messages.length;
     await msg('Ahoj', ['cx']);
     const s = await waitFor((s) => idle(s) && since(s, start).some((m) => m.errKey) && s, 5000, 'error');
