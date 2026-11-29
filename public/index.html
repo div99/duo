@@ -9,7 +9,7 @@
 <style>
 @font-face{font-family:Geist;src:url(/fonts/Geist-Variable.woff2) format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
 @font-face{font-family:"Geist Mono";src:url(/fonts/GeistMono-Variable.woff2) format("woff2");font-weight:100 900;font-style:normal;font-display:swap}
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141414);--side:light-dark(#f6f6f4,#1c1c1c);--ink:light-dark(#1a1a1a,#ececec);--mute:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#e6e6e2,#2c2c2c);--bub:light-dark(#f1f1ee,#232323);--cl:#c8643f;--cx:#10a37f;--ok:light-dark(#1f7a45,#4cc47e);--okb:light-dark(#e7f5ec,#173322);--no:light-dark(#b3261e,#ff7b72);--nob:light-dark(#fbe9e7,#3a1d1b)}
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#141414);--side:light-dark(#f6f6f4,#1c1c1c);--ink:light-dark(#1a1a1a,#ececec);--mute:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#e6e6e2,#2c2c2c);--bub:light-dark(#f1f1ee,#232323);--cl:#c8643f;--cx:#10a37f;--ok:light-dark(#1f7a45,#4cc47e);--okb:light-dark(#e7f5ec,#173322);--no:light-dark(#b3261e,#ff7b72);--nob:light-dark(#fbe9e7,#3a1d1b);--warn:light-dark(#8a5300,#f2c46d);--warnb:light-dark(#fff3d6,#33270e)}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
@@ -165,6 +165,9 @@ textarea:focus-visible{outline:none}
 .health{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
 .hp{font-size:12px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);white-space:nowrap}
 .hp.bad{color:var(--no);border-color:currentColor}
+.hp.test{color:var(--warn);border-color:currentColor;font-weight:600}
+.standin{padding:8px 16px;font-size:13px;font-weight:500;line-height:1.4;color:var(--warn);background:var(--warnb);border-bottom:1px solid currentColor;text-align:center}
+.standin[hidden]{display:none}
 .thm{flex:none;width:32px;height:32px;border-radius:50%;border:1px solid var(--line);background:var(--bg);color:var(--mute);display:grid;place-items:center;padding:0;transition:border-color .15s,color .15s}
 .thm:hover{border-color:var(--ink);color:var(--ink)}
 .lang{flex:none;display:flex;align-items:center;height:32px;padding:2px;border:1px solid var(--line);border-radius:99px;background:var(--bg)}
@@ -201,7 +204,7 @@ textarea:focus-visible{outline:none}
 @media(min-width:1101px){.shade2{display:none}}
 @media(max-width:1100px){.files{position:fixed;top:0;bottom:0;right:0;z-index:10;width:min(420px,92vw);box-shadow:0 0 32px rgba(0,0,0,.2)}}
 /* The header adapts to the width of the chat (also with panels open). */
-@container app (max-width:1000px){.top .steps{order:3;flex-basis:100%}.top .proj{flex:1 1 0;max-width:none}.top .health .hp:not(.bad){display:none}}
+@container app (max-width:1000px){.top .steps{order:3;flex-basis:100%}.top .proj{flex:1 1 0;max-width:none}.top .health .hp:not(.bad):not(.test){display:none}}
 @container app (max-width:640px){.tmark span,.proj>span{display:none}.top{gap:8px}}
 
 /* Chat history */
@@ -237,7 +240,7 @@ textarea:focus-visible{outline:none}
 /* App additions */
 .steps:empty{display:none}
 /* During a workflow in a narrower window, tool versions give way to the steps (a missing tool stays visible). */
-@media(min-width:601px) and (max-width:1520px){.top:has(.st) .hp:not(.bad){display:none}}
+@media(min-width:601px) and (max-width:1520px){.top:has(.st) .hp:not(.bad):not(.test){display:none}}
 .proj{display:flex;align-items:center;gap:4px;max-width:34%;flex:0 1 auto}
 .health{flex:none}
 .proj>span{flex:none;margin-right:3px}
@@ -308,6 +311,7 @@ textarea:focus-visible{outline:none}
   <button class="thm" id="thm" type="button"></button>
   <button class="thm" id="filesBtn" type="button" aria-controls="files" aria-expanded="false" hidden><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.5"/></svg></button>
 </header>
+<div class="standin" id="standin" role="status" hidden></div>
 <main class="thread" id="thread" aria-live="polite"><div class="col" id="col"></div></main>
 <footer class="comp">
   <div class="flowbar" id="flowbar" hidden></div>
@@ -355,7 +359,8 @@ const I18N = {
     busyConfirm: 'Agent ešte pracuje. Ak z chatu odídeš, zastaví sa. Pokračovať?',
     restart: 'Beží staršia verzia servera. Reštartuj DUO a obnov stránku.',
     message: 'Správa', placeholder: 'Napíš správu…', send: 'Odoslať',
-    intro: 'Vyber agenta ikonou dole a napíš, čo chceš urobiť.', notFound: 'nenájdené', working: 'pracuje',
+    intro: 'Vyber agenta ikonou dole a napíš, čo chceš urobiť.', notFound: 'nenájdené', working: 'pracuje', standInTag: 'test',
+    standIn: (names) => names.length > 1 ? `Testovací režim: ${names.join(' aj ')} sú náhradné testovacie CLI, nie skutoční agenti. Odpovede sú simulované.` : `Testovací režim: ${names[0]} je náhradné testovacie CLI, nie skutočný agent. Jeho odpovede sú simulované.`,
     stepsLabel: (n) => `${n} ${plSk(n, 'krok', 'kroky', 'krokov')} · zobraziť`,
     stop: 'Zastaviť', stoppedNote: 'Zastavené.', invalidNote: 'Odpoveď nemala platný výsledok. Automatický postup sa zastavil.',
     stoppedFlow: 'Postup sa zastavil.', resume: 'Pokračovať',
@@ -416,7 +421,8 @@ const I18N = {
     busyConfirm: 'An agent is still working. Leaving this chat will stop it. Continue?',
     restart: 'An older server version is running. Restart DUO and reload the page.',
     message: 'Message', placeholder: 'Write a message…', send: 'Send',
-    intro: 'Pick an agent with the icon below and write what you want to do.', notFound: 'not found', working: 'working',
+    intro: 'Pick an agent with the icon below and write what you want to do.', notFound: 'not found', working: 'working', standInTag: 'test',
+    standIn: (names) => names.length > 1 ? `Test mode: ${names.join(' and ')} are stand-in test CLIs, not the real agents. Their replies are simulated.` : `Test mode: ${names[0]} is a stand-in test CLI, not the real agent. Its replies are simulated.`,
     stepsLabel: (n) => `${n} ${plEn(n, 'step', 'steps')} · show`,
     stop: 'Stop', stoppedNote: 'Stopped.', invalidNote: 'The answer had no valid result. The automatic workflow stopped.',
     stoppedFlow: 'The workflow stopped.', resume: 'Continue',
@@ -725,8 +731,14 @@ async function loadHealth() {
 function renderHealth() {
   const h = S.health;
   if (!h) return;
-  const pill = (name, x) => x && x.ok ? `<span class="hp">${name}${x.version ? ' ' + esc(x.version) : ''}</span>` : `<span class="hp bad">${name} ${esc(T().notFound)}</span>`;
+  const pill = (name, x) => !x || !x.ok ? `<span class="hp bad">${name} ${esc(T().notFound)}</span>`
+    : `<span class="hp${x.standIn ? ' test' : ''}">${name}${x.version ? ' ' + esc(x.version) : ''}${x.standIn ? `<span class="tag"> · ${esc(T().standInTag)}</span>` : ''}</span>`;
   $('health').innerHTML = pill('claude', h.claude) + pill('codex', h.codex);
+  // Stand-in test CLIs must never pass for the real agents: a banner that stays visible at every width.
+  const fake = [['Claude', h.claude], ['Codex', h.codex]].filter(([, x]) => x && x.ok && x.standIn).map(([n]) => n);
+  const b = $('standin');
+  b.hidden = !fake.length;
+  b.textContent = fake.length ? T().standIn(fake) : '';
 }
 
 // ---------- icons and selection ----------
