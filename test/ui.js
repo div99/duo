@@ -1,4 +1,5 @@
 'use strict';
+require('./git-env');
 // UI test in headless Chrome: light and dark mode, 390 px width, console errors, screenshots.
 // Run: node test/ui.js [screenshot-folder]
 // Uses stand-in CLIs (test/bin) and temporary folders.
@@ -13,7 +14,7 @@ const ROOT = path.join(__dirname, '..');
 // Tests run on another port than the app, so they never connect to a running DUO.
 const PORT = Number(process.env.DUO_TEST_PORT) || 4599;
 const CDP_PORT = 9339;
-const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = require('./chrome')();
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-ui-'));
 // The temporary folder is always removed at the end (also on error).
 process.on('exit', () => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* stays in the temporary files */ } });
@@ -58,6 +59,14 @@ function getJSON(url) {
 }
 
 class CDP {
+  async until(expression, timeout = 5000) {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      if (await this.eval(expression)) return;
+      await sleep(50);
+    }
+    throw new Error('UI timed out: ' + expression);
+  }
   constructor(url) {
     this.id = 0; this.wait = new Map(); this.problems = [];
     this.ws = new WebSocket(url);
@@ -67,7 +76,13 @@ class CDP {
       if (m.id && this.wait.has(m.id)) { const w = this.wait.get(m.id); this.wait.delete(m.id); m.error ? w.reject(new Error(m.error.message)) : w.resolve(m.result); return; }
       if (m.method === 'Runtime.exceptionThrown') this.problems.push('výnimka: ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
       if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning', 'assert'].includes(m.params.type)) this.problems.push('console.' + m.params.type + ': ' + m.params.args.map((a) => a.value ?? a.description).join(' '));
-      if (m.method === 'Log.entryAdded' && ['error', 'warning'].includes(m.params.entry.level)) this.problems.push('log: ' + m.params.entry.text + ' ' + (m.params.entry.url || ''));
+      if (m.method === 'Log.entryAdded' && ['error', 'warning'].includes(m.params.entry.level)) {
+        const entry = m.params.entry;
+        // Browser/antivirus extensions can inject external scripts. Their policy
+        // warnings are not diagnostics from DUO; runtime exceptions still count.
+        const external = entry.url && /^https?:/.test(entry.url) && new URL(entry.url).origin !== `http://127.0.0.1:${PORT}`;
+        if (!external) this.problems.push('log: ' + entry.text + ' ' + (entry.url || ''));
+      }
     };
   }
   send(method, params = {}) {
@@ -350,11 +365,12 @@ async function shot(cdp, name, { width, height, dark }) {
     await sleep(500);
     check(await cdp.eval(`document.getElementById('ta').placeholder === 'Napíš správu…' && [...document.querySelectorAll('.donecard .dh b')].some(s => s.textContent === 'Hotovo')`), 'SK: back to Slovak');
 
-    // Terminal button next to the project path.
+    // Even long Windows paths must leave enough room for all workflow steps.
     for (const [width, l] of [[1280, 'sk'], [1280, 'en'], [1200, 'sk'], [1200, 'en']]) {
       await cdp.send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 2, mobile: false });
       await cdp.eval(`document.querySelector('#lang button[data-l="${l}"]').click()`);
       await sleep(300);
+      await cdp.eval(`document.getElementById('path').textContent = ${JSON.stringify('C:\\Users\\Lukáš\\Documents\\A very long project folder\\Nested folder\\invoices-app')}`);
       const fit = await cdp.eval(`(() => { const n = document.getElementById('steps'); return { rows: new Set([...n.children].map(s => Math.round(s.getBoundingClientRect().top))).size, over: n.scrollWidth - n.clientWidth, head: document.querySelector('.top').offsetHeight }; })()`);
       check(fit.rows === 1 && fit.over <= 0 && fit.head < 60, `${width} px (${l}): all steps in one row`, JSON.stringify(fit));
     }
@@ -467,11 +483,11 @@ async function shot(cdp, name, { width, height, dark }) {
     fs.writeFileSync(path.join(PROJ, 'README.md'), '# app\n\nNový riadok.\n');
     const P = `document.getElementById('files')`;
     await cdp.eval(`document.getElementById('filesBtn').click()`);
-    await sleep(900);
+    await cdp.until(`!!document.querySelector('.dl.p')`);
     const panel = await cdp.eval(`({ w: ${P}.getBoundingClientRect().width, right: Math.round(${P}.getBoundingClientRect().right), badges: [...document.querySelectorAll('.badge')].map(b => b.textContent).join(''), sel: document.querySelector('.tr.on .n')?.textContent, plus: [...document.querySelectorAll('.dl.p')].map(l => l.textContent).join('|'), hscroll: document.documentElement.scrollWidth > innerWidth })`);
     check(panel.w === 420 && panel.right === 1280 && panel.badges.includes('M') && panel.sel && panel.plus && !panel.hscroll, 'Project panel: tree with changes and diff', JSON.stringify(panel));
     await cdp.eval(`[...document.querySelectorAll('.tr[data-file]')].find(b => b.dataset.file === 'README.md').click()`);
-    await sleep(600);
+    await cdp.until(`[...document.querySelectorAll('.dl.p')].some(l => l.textContent.includes('Nový riadok.'))`);
     check(await cdp.eval(`[...document.querySelectorAll('.dl.p')].some(l => l.textContent.includes('Nový riadok.'))`), 'Project panel: clicking a file shows its diff');
     await shot(cdp, '12-panel-projekt', { width: 1280, height: 900 });
     fs.writeFileSync(path.join(PROJ, 'clean.txt'), 'x\n');
@@ -554,7 +570,7 @@ async function shot(cdp, name, { width, height, dark }) {
     check(dc && /^Hotovo\d+ súbor/.test(dc.head) && dc.btns === 'Zobraziť zmeny|Komitnúť…|Vrátiť zmeny', 'done: card with changes', JSON.stringify(dc));
     await shot(cdp, '15-hotovo', { width: 1280, height: 900 });
     await cdp.eval(`[...document.querySelectorAll('.donecard')].pop().querySelector('[data-a="show"]').click()`);
-    await sleep(900);
+    await cdp.until(`!!document.querySelector('.dl')`);
     check(await cdp.eval(`!document.getElementById('files').hidden && !!document.querySelector('.tr.on') && document.querySelectorAll('.dl').length > 0`), 'Show changes opens the panel with a diff');
     await cdp.eval(`document.getElementById('filesClose').click()`);
     await cdp.eval(`[...document.querySelectorAll('.donecard')].pop().querySelector('[data-a="open"]').click()`);
@@ -563,7 +579,7 @@ async function shot(cdp, name, { width, height, dark }) {
     check(form.msg === 'Priama úloha' && form.files > 0 && form.btns === 'Komitnúť|Zrušiť', 'commit: file list and prefilled message', JSON.stringify(form));
     await shot(cdp, '15-komit', { width: 1280, height: 900 });
     await cdp.eval(`[...document.querySelectorAll('.donecard')].pop().querySelector('[data-a="commit"]').click()`);
-    await sleep(1200);
+    await cdp.until(`/Komitnuté [0-9a-f]{7}/.test([...document.querySelectorAll('.donecard')].pop().textContent)`, 15000);
     const after = await cdp.eval(`[...document.querySelectorAll('.donecard')].pop().textContent`);
     check(/Komitnuté [0-9a-f]{7}/.test(after) && execFileSync('git', ['log', '-1', '--format=%s'], { cwd: PROJ }).toString().trim() === 'Priama úloha', 'the commit was created', after);
 
@@ -666,7 +682,7 @@ async function shot(cdp, name, { width, height, dark }) {
     const list = await cdp.eval(`[...[...document.querySelectorAll('.txt')].pop().querySelectorAll('li')].map(l => l.textContent).join(',')`);
     check(list === 'prvy,druhy,treti', 'an unevenly indented list is complete', list);
 
-    check(cdp.problems.length === 0, 'no console errors', cdp.problems.join(' | '));
+    check(cdp.problems.length === 0, 'no application console errors', cdp.problems.join(' | '));
   } finally {
     await new Promise((r) => { if (chrome.exitCode !== null) return r(); chrome.once('exit', r); chrome.kill(); });
     server.kill();

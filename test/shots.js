@@ -1,4 +1,5 @@
 'use strict';
+require('./git-env');
 // README screenshots in the chosen language (stand-in CLIs, temporary folders).
 // Run: node test/shots.js sk|en [folder]
 
@@ -13,7 +14,7 @@ const OUT = path.resolve(process.argv[3] || path.join(__dirname, '..', 'docs'));
 const ROOT = path.join(__dirname, '..');
 const PORT = 4597;
 const CDP_PORT = 9341;
-const CHROME = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = require('./chrome')();
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-shots-'));
 // The temporary folder is always removed at the end (also on error).
 process.on('exit', () => { try { fs.rmSync(TMP, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* stays in the temporary files */ } });

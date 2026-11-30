@@ -9,6 +9,7 @@ const path = require('path');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
+const { childEnv, cliCommand, execGit, browserCommand, terminalCommand, pickerCommand, killTree, isInside, replaceFile } = require('./platform');
 
 const PORT = Number(process.env.DUO_PORT) || 4545;
 const HOST = '127.0.0.1';
@@ -18,7 +19,7 @@ const DUO_HOME = process.env.DUO_HOME || path.join(__dirname, 'data');
 const STATE_FILE = path.join(DUO_HOME, 'state.json');
 const CHATS_DIR = path.join(DUO_HOME, 'chats');
 const CHAT_ID = /^[a-f0-9]{16}$/;
-// Images pasted into messages (Cmd+V). They are deleted together with the chat.
+// Images pasted into messages (Cmd+V / Ctrl+V). They are deleted together with the chat.
 const UPLOAD_DIR = path.join(DUO_HOME, 'uploads');
 const IMG_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
 const IMG_NAME = /^[a-f0-9]{24}\.(png|jpg|gif|webp)$/;
@@ -52,30 +53,13 @@ const CL_WRITE_TOOLS = [...CL_READ_TOOLS, 'Edit', 'MultiEdit', 'Write', 'Bash(np
 const CL_DENY_WHEN_READONLY = ['Edit', 'MultiEdit', 'Write', 'NotebookEdit', 'Bash(git *--output*)'];
 
 // ---------------------------------------------------------------------------
-// Child process environment
-
-function childEnv() {
-  const env = { ...process.env };
-  // An API key in the environment would override the subscription login.
-  delete env.ANTHROPIC_API_KEY;
-  delete env.ANTHROPIC_AUTH_TOKEN;
-  delete env.CLAUDECODE;
-  delete env.CLAUDE_CODE_ENTRYPOINT;
-  env.NO_COLOR = '1';
-  const h = os.homedir();
-  const extra = [path.join(h, '.local/bin'), path.join(h, '.claude/local'), path.join(h, '.npm-global/bin'), '/opt/homebrew/bin', '/usr/local/bin'];
-  const parts = (env.PATH || '/usr/bin:/bin:/usr/sbin:/sbin').split(':').filter(Boolean);
-  for (const d of extra) if (!parts.includes(d)) parts.push(d);
-  if (process.env.DUO_BIN_DIR) parts.unshift(process.env.DUO_BIN_DIR);
-  env.PATH = parts.join(':');
-  return env;
-}
+// Display paths using the user's home directory on either platform.
 
 const tilde = (p) => {
   const h = os.homedir();
-  return p === h ? '~' : p.startsWith(h + '/') ? '~' + p.slice(h.length) : p;
+  return p === h ? '~' : p.startsWith(h + path.sep) ? '~' + p.slice(h.length) : p;
 };
-const untilde = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') ? path.join(os.homedir(), p.slice(2)) : p);
+const untilde = (p) => (p === '~' ? os.homedir() : p.startsWith('~/') || (process.platform === 'win32' && p.startsWith('~\\')) ? path.join(os.homedir(), p.slice(2)) : p);
 
 // ---------------------------------------------------------------------------
 // State
@@ -172,7 +156,7 @@ function writeJson(file, data) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(data));
-  fs.renameSync(tmp, file);
+  replaceFile(tmp, file);
 }
 let saveTimer = null;
 function saveNow() {
@@ -728,8 +712,7 @@ function rel(p) {
     realProject = { from: state.project, to: r };
   }
   for (const base of [state.project, realProject.to]) {
-    const b = base.endsWith('/') ? base : base + '/';
-    if (s.startsWith(b)) return s.slice(b.length);
+    if (path.isAbsolute(s) && isInside(base, s)) return path.relative(base, s).split(path.sep).join('/');
   }
   return tilde(s);
 }
@@ -869,7 +852,9 @@ function execCli(agent, prompt, write, hooks, images = []) {
     const args = buildArgs(agent, prompt, write, sid, images);
     let proc;
     try {
-      proc = spawn(BIN[agent], args, { cwd: state.project, env: childEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+      const env = childEnv();
+      const command = cliCommand(BIN[agent], env);
+      proc = spawn(command.file, [...command.args, ...args], { cwd: state.project, env, stdio: ['ignore', 'pipe', 'pipe'], detached: process.platform !== 'win32', windowsHide: true });
     } catch (e) {
       return resolve({ status: 'error', error: e.code === 'ENOENT' ? NOT_FOUND[agent] : { key: 'spawnFail', raw: e.message }, texts: [] });
     }
@@ -1002,8 +987,8 @@ async function killAgent(agent) {
   const run = running[agent];
   if (!run) return;
   run.stopped = true;
-  try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { try { run.proc.kill('SIGTERM'); } catch { /* already finished */ } }
-  const t = setTimeout(() => { try { process.kill(-run.proc.pid, 'SIGKILL'); } catch { /* already finished */ } }, 4000);
+  killTree(run.proc);
+  const t = setTimeout(() => killTree(run.proc, 'SIGKILL'), 4000);
   await run.done;
   clearTimeout(t);
 }
@@ -1278,7 +1263,7 @@ function askImplementer(w) {
 }
 
 async function gitOut(args) {
-  return new Promise((r) => execFile('git', args, { cwd: state.project, env: childEnv(), maxBuffer: 8e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
+  return new Promise((r) => execGit(args, { cwd: state.project, windowsHide: true, env: childEnv(), maxBuffer: 8e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
 }
 const MAX_SNAPSHOT_FILES = 20000;
 async function gitSnapshot() {
@@ -1620,7 +1605,7 @@ function safeTarget(rel) {
   let dir = path.dirname(p);
   while (!fs.existsSync(dir)) dir = path.dirname(dir);
   const root = fs.realpathSync(state.project), real = fs.realpathSync(dir);
-  return real === root || real.startsWith(root.replace(/\/$/, '') + path.sep) ? p : null;
+  return isInside(root, real) ? p : null;
 }
 async function undoDone(id) {
   const m = findMsg(String(id || ''));
@@ -1721,7 +1706,7 @@ async function finishWf(w) {
 
 // Commits only the files of the done message. Push only on an explicit click.
 function gitWrite(args) {
-  return new Promise((r) => execFile('git', ['--literal-pathspecs', ...args], { cwd: state.project, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 8e6, timeout: 60000 }, (e, out, err) => r({ ok: !e, out: String(out), err: str(err) || str(out) || (e && e.message) })));
+  return new Promise((r) => execGit(['--literal-pathspecs', ...args], { cwd: state.project, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 8e6, timeout: 60000 }, (e, out, err) => r({ ok: !e, out: String(out), err: str(err) || str(out) || (e && e.message) })));
 }
 // A password or token in a URL is never shown.
 const redact = (t) => String(t || '').replace(/\/\/[^/@\s]+@/g, '//');
@@ -2029,29 +2014,20 @@ async function deleteChat(id) {
   return null;
 }
 
-// macOS folder picker (osascript). Returns a path, null when cancelled, or an error.
+// Native folder picker. Returns a path, null when cancelled, or an error.
 let picking = false;
-const PICK_SCRIPT = [
-  'on run argv',
-  'activate',
-  'try',
-  'set d to POSIX file (item 1 of argv) as alias',
-  'on error',
-  'set d to path to home folder',
-  'end try',
-  'return POSIX path of (choose folder with prompt (item 2 of argv) default location d)',
-  'end run',
-].join('\n');
 function pickFolder() {
   if (process.env.DUO_FAKE_PICK != null) return Promise.resolve({ path: process.env.DUO_FAKE_PICK || null });
-  if (process.platform !== 'darwin') return Promise.resolve({ error: 'pickerMacOnly' });
+  const command = pickerCommand(state.project, lang() === 'en' ? 'Choose the project folder' : 'Vyber priečinok projektu');
+  if (!command) return Promise.resolve({ error: 'pickerUnsupported' });
   return new Promise((resolve) => {
-    execFile('osascript', ['-e', PICK_SCRIPT, state.project, lang() === 'en' ? 'Choose the project folder' : 'Vyber priečinok projektu'], { timeout: 10 * 60 * 1000 }, (e, out, err) => {
+    execFile(command.file, command.args, { ...command.options, timeout: 10 * 60 * 1000 }, (e, out, err) => {
       if (e) {
         if (/-128|cancel/i.test(String(err || e.message))) return resolve({ path: null });
         return resolve({ error: 'pickerFail' });
       }
-      resolve({ path: String(out).trim().replace(/\/$/, '') || null });
+      const selected = String(out).trim();
+      resolve({ path: selected ? path.resolve(selected) : null });
     });
   });
 }
@@ -2060,8 +2036,9 @@ function pickFolder() {
 function openTerminal() {
   if (!fs.existsSync(state.project)) return Promise.resolve('folderMissing');
   if (process.env.DUO_FAKE_TERMINAL) { fs.writeFileSync(process.env.DUO_FAKE_TERMINAL, state.project); return Promise.resolve(null); }
-  if (process.platform !== 'darwin') return Promise.resolve('terminalMacOnly');
-  return new Promise((resolve) => execFile('open', ['-a', 'Terminal', state.project], { timeout: 15000 }, (e) => resolve(e ? 'terminalFail' : null)));
+  const command = terminalCommand(state.project);
+  if (!command) return Promise.resolve('terminalUnsupported');
+  return new Promise((resolve) => execFile(command.file, command.args, { ...command.options, timeout: 15000 }, (e) => resolve(e ? 'terminalFail' : null)));
 }
 
 async function setProject(p) {
@@ -2099,7 +2076,7 @@ const MAX_FILE_BYTES = 1e6;
 
 // Repository configuration must not run commands or write to the index while reading.
 function gitRead(args) {
-  return new Promise((r) => execFile('git', ['--literal-pathspecs', '-c', 'core.fsmonitor=false', ...args], { cwd: state.project, env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0' }, maxBuffer: 16e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
+  return new Promise((r) => execGit(['--literal-pathspecs', '-c', 'core.fsmonitor=false', ...args], { cwd: state.project, windowsHide: true, env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0' }, maxBuffer: 16e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
 }
 const zList = (out) => String(out || '').split('\0').filter(Boolean);
 const DIFF_FLAGS = ['--relative', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color'];
@@ -2139,8 +2116,7 @@ async function gitChanges() {
 // A path from a request must stay inside the project folder.
 function insideProject(rel) {
   const abs = path.resolve(state.project, rel);
-  if (abs === state.project) return abs;
-  return abs.startsWith(state.project.replace(/\/$/, '') + path.sep) ? abs : null;
+  return isInside(state.project, abs) ? abs : null;
 }
 
 // In git the whole file list (without ignored ones), otherwise only the content of one folder.
@@ -2163,7 +2139,7 @@ async function listFiles(dir) {
   try {
     // A link to a folder outside the project is not opened.
     const real = fs.realpathSync(abs), root = fs.realpathSync(project);
-    if (real !== root && !real.startsWith(root.replace(/\/$/, '') + path.sep)) return { error: 'invalidChoice' };
+    if (!isInside(root, real)) return { error: 'invalidChoice' };
     entries = fs.readdirSync(abs, { withFileTypes: true });
   } catch { /* unreadable folder */ }
   const files = entries
@@ -2208,12 +2184,18 @@ async function fileDiff(rel) {
 
 function version(agent) {
   return new Promise((resolve) => {
-    execFile(BIN[agent], ['--version'], { env: childEnv(), timeout: 15000 }, (e, out, err) => {
-      if (e && e.code === 'ENOENT') return resolve({ ok: false, version: null });
-      const s = String(out || err || '');
-      const m = s.match(/\d+\.\d+\.\d+[\w.-]*/);
-      resolve({ ok: !e || !!m, version: m ? m[0] : null });
-    });
+    const env = childEnv();
+    let command;
+    try { command = cliCommand(BIN[agent], env); }
+    catch { return resolve({ ok: false, version: null }); }
+    try {
+      execFile(command.file, [...command.args, '--version'], { env, windowsHide: true, timeout: 15000 }, (e, out, err) => {
+        if (e && e.code === 'ENOENT') return resolve({ ok: false, version: null });
+        const s = String(out || err || '');
+        const m = s.match(/\d+\.\d+\.\d+[\w.-]*/);
+        resolve({ ok: !e || !!m, version: m ? m[0] : null });
+      });
+    } catch { resolve({ ok: false, version: null }); }
   });
 }
 
@@ -2438,14 +2420,19 @@ async function handler(req, res) {
 
 function openBrowser(url) {
   if (process.env.DUO_NO_OPEN) return;
-  try { spawn('open', [url], { stdio: 'ignore', detached: true }).unref(); } catch { /* no browser */ }
+  const command = browserCommand(url);
+  try {
+    const proc = spawn(command.file, command.args, { ...command.options, stdio: 'ignore', detached: true });
+    proc.on('error', () => {}); // A missing desktop launcher must not crash the server.
+    proc.unref();
+  } catch { /* no browser */ }
 }
 
-// Agents run in their own process groups and do not get the Terminal signal – the server ends them.
+// End agent trees on Windows and detached process groups on macOS.
 function killRunning() {
   for (const a of AGENTS) {
     const run = running[a];
-    if (run) { try { process.kill(-run.proc.pid, 'SIGTERM'); } catch { /* already finished */ } }
+    if (run) killTree(run.proc);
   }
 }
 function shutdown() {
@@ -2477,6 +2464,12 @@ if (require.main === module) {
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
   process.on('SIGHUP', shutdown);
+  // A parent launcher/test can request a graceful shutdown on Windows, where
+  // ChildProcess.kill() forcibly terminates Node without running signal handlers.
+  if (process.send) {
+    process.on('message', (message) => { if (message === 'shutdown') shutdown(); });
+    process.on('disconnect', shutdown);
+  }
   process.on('exit', killRunning);
   // Output is no longer possible after the Terminal window is closed.
   for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});

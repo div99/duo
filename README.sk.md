@@ -13,9 +13,19 @@
 
 ## Spustenie
 
+### Windows
+
+Potrebuješ Node.js 18 alebo novší, Git a prihlásené CLI nástroje Claude Code (`claude`) a Codex (`codex login`). Podporované sú natívne spustiteľné súbory aj štandardné inštalácie cez npm.
+
+Po stiahnutí projektu spusti dvojklikom `start.cmd` v Prieskumníkovi alebo príkazom `.\start.cmd` v PowerShelli. DUO sa otvorí na <http://127.0.0.1:4545>. Okno nechaj otvorené; server vypneš cez `Ctrl+C`.
+
+Spúšťaj ho pod účtom, kde si prihlásený do oboch CLI; práva správcu netreba. Obmedzený sandbox môže blokovať spúšťanie agentov chybou `spawn EPERM`. Výber priečinka používa Windows PowerShell a tlačidlo terminálu otvorí PowerShell v priečinku projektu.
+
+### macOS
+
 Potrebuješ:
 
-- macOS a Node.js 18 alebo novší
+- macOS, Node.js 18 alebo novší a Git
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) prihlásený cez predplatné (príkaz `claude`)
 - [Codex CLI](https://github.com/openai/codex) prihlásený príkazom `codex login`
 
@@ -58,11 +68,11 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 - **Vrátiť zmeny** funguje v gite, kým ich nekomitneš a kým sa súbory odvtedy nezmenili. Súbory, ktoré git ignoruje, sa nezálohujú.
 - **História:** tlačidlo **+** začne nový chat a starý ostane uložený. Nájdeš ho pod hodinami vľavo hore, kde ho môžeš vyhľadať podľa textu správ aj zmazať.
 - **Každý chat patrí k jednému projektu.** Keď projekt zmeníš, začne sa nový chat.
-- **Upozornenia:** keď agent skončí alebo čaká na teba a DUO nemáš pred sebou, macOS ťa upozorní.
+- **Upozornenia:** keď agent skončí alebo čaká na teba a DUO nemáš pred sebou, prehliadač ťa upozorní, ak si povolil upozornenia; macOS appka používa systémové upozornenia.
 - **Model a spotreba:** pri každej odpovedi vidíš, ktorý model ju napísal a koľko tokenov stála.
 - **Súbory a zmeny:** tlačidlo vpravo hore otvorí strom projektu a nekomitnuté zmeny z gitu. Iba na čítanie.
 - **Terminál:** ikona `>_` vedľa cesty ho otvorí v priečinku projektu.
-- **Screenshot** vložíš do správy cez `Cmd+V`.
+- **Screenshot** vložíš do správy cez `Ctrl+V` na Windowse alebo `Cmd+V` na macOS.
 - **Jazyk a vzhľad:** slovenčina alebo angličtina, svetlý alebo tmavý režim.
 - **Lokálne:** DUO beží na tvojom počítači a chaty ukladá do priečinka `data/`. Správy agentom idú cez ich služby (Anthropic, OpenAI).
 - **Platby:** používa sa tvoje predplatné. `ANTHROPIC_API_KEY` sa do `claude` neposiela.
@@ -73,7 +83,7 @@ DUO sa otvorí v prehliadači na <http://127.0.0.1:4545>. Nabudúce stačí vo F
 
 | Príkaz | Čo robí |
 |---|---|
-| `npm test` | testy servera |
+| `npm test` | testy platforiem a servera s náhradnými CLI, bez spotreby predplatného |
 | `npm run test:ui` | testy rozhrania v Chrome |
 | `npm run shots` | nové snímky do `docs/` |
 
