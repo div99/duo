@@ -3,7 +3,11 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+<<<<<<< HEAD
 const { execFileSync } = require('child_process');
+=======
+const { execFile, execFileSync } = require('child_process');
+>>>>>>> e031e8635d36ff3238af5e44be958afd851eb3ca
 
 function childEnv(base = process.env, platform = process.platform, home = os.homedir()) {
   const env = { ...base };
@@ -48,6 +52,26 @@ function cliCommand(bin, env, platform = process.platform) {
 }
 function isFile(file) { try { return fs.statSync(file).isFile(); } catch { return false; } }
 
+<<<<<<< HEAD
+=======
+// libuv searches the child's cwd before PATH on Windows. A project may contain
+// its own git.exe, so resolve Git only in fully qualified PATH directories.
+function execGit(args, options, callback) {
+  if (process.platform !== 'win32') return execFile('git', args, options, callback);
+  const env = options.env || process.env;
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  for (const raw of (env[key] || '').split(';')) {
+    const dir = raw.replace(/^"|"$/g, '');
+    // Accept drive-qualified paths or UNC paths with both server and share.
+    if (!/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+(?:[\\/]|$))/i.test(dir)) continue;
+    const file = path.win32.join(dir, 'git.exe');
+    if (isFile(file)) return execFile(file, args, options, callback);
+  }
+  const error = Object.assign(new Error('Cannot find git.exe on an absolute PATH'), { code: 'ENOENT' });
+  queueMicrotask(() => callback(error, '', ''));
+}
+
+>>>>>>> e031e8635d36ff3238af5e44be958afd851eb3ca
 function powershell(script, env = {}) {
   return {
     file: 'powershell.exe',
@@ -121,4 +145,8 @@ function replaceFile(source, target, platform = process.platform) {
   }
 }
 
+<<<<<<< HEAD
 module.exports = { childEnv, cliCommand, browserCommand, terminalCommand, pickerCommand, killTree, isInside, replaceFile };
+=======
+module.exports = { childEnv, cliCommand, execGit, browserCommand, terminalCommand, pickerCommand, killTree, isInside, replaceFile };
+>>>>>>> e031e8635d36ff3238af5e44be958afd851eb3ca

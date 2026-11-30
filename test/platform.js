@@ -6,7 +6,11 @@ const os = require('os');
 const path = require('path');
 const vm = require('vm');
 const { spawn, execFileSync } = require('child_process');
+<<<<<<< HEAD
 const { childEnv, cliCommand, browserCommand, terminalCommand, pickerCommand, killTree, isInside } = require('../platform');
+=======
+const { childEnv, cliCommand, execGit, browserCommand, terminalCommand, pickerCommand, killTree, isInside } = require('../platform');
+>>>>>>> e031e8635d36ff3238af5e44be958afd851eb3ca
 
 function temporary(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'duo-platform-'));
@@ -54,6 +58,52 @@ test('Windows resolves native executables and npm entry points in PATH order', (
   assert.throws(() => cliCommand('codex', { PATH: root }, 'win32'), { code: 'ENOENT' });
 });
 
+<<<<<<< HEAD
+=======
+test('Windows Git uses only absolute PATH entries in order and fails closed', async () => {
+  const files = new Set(['C:\\First Git\\git.exe', 'D:\\Second\\git.exe', '\\\\server\\share\\Git\\git.exe']);
+  const checked = [], calls = [];
+  const sandbox = {
+    module: { exports: {} }, Buffer, queueMicrotask,
+    process: { platform: 'win32', env: {} },
+    require: (name) => name === 'fs' ? { statSync(file) { checked.push(file); return { isFile: () => files.has(file) }; } }
+      : name === 'child_process' ? { execFile: (...args) => calls.push(args) } : require(name),
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'platform.js'), 'utf8'), sandbox);
+  const run = sandbox.module.exports.execGit;
+  const args = ['--literal-pathspecs', 'status'];
+  const options = { cwd: 'C:\\Untrusted', env: { Path: ';.;relative;C:tools;\\tools;\\\\server;"C:\\First Git";D:\\Second' }, windowsHide: true };
+  const callback = () => {};
+  run(args, options, callback);
+  assert.deepEqual(checked, ['C:\\First Git\\git.exe']);
+  assert.equal(calls[0][0], 'C:\\First Git\\git.exe');
+  assert.equal(calls[0][1], args);
+  assert.equal(calls[0][2], options);
+  assert.equal(calls[0][3], callback);
+  files.delete('C:\\First Git\\git.exe');
+  run(args, options, callback);
+  assert.equal(calls[1][0], 'D:\\Second\\git.exe');
+  run(args, { env: { PATH: '\\\\server\\share\\Git' } }, callback);
+  assert.equal(calls[2][0], '\\\\server\\share\\Git\\git.exe');
+  for (const env of [{}, { PATH: ';.;relative;C:tools;\\tools' }, { PATH: 'C:\\Missing' }]) {
+    const result = await new Promise((resolve) => run(args, { env }, (error, out, err) => resolve({ error, out, err })));
+    assert.equal(result.error.code, 'ENOENT');
+    assert.equal(result.out, '');
+    assert.equal(result.err, '');
+  }
+  assert.equal(calls.length, 3, 'missing Git must never fall back to a bare command');
+});
+
+test('Windows Git ignores a project-local executable, even when Git is missing from PATH', { skip: process.platform !== 'win32' }, async (t) => {
+  const root = temporary(t);
+  fs.copyFileSync(process.execPath, path.join(root, 'git.exe'));
+  const run = (env) => new Promise((resolve, reject) => execGit(['--version'], { cwd: root, env, windowsHide: true, timeout: 5000 },
+    (error, out) => error ? reject(error) : resolve(out.trim())));
+  assert.match(await run(childEnv()), /^git version /);
+  await assert.rejects(run({ ...childEnv(), PATH: '.;relative' }), { code: 'ENOENT' });
+});
+
+>>>>>>> e031e8635d36ff3238af5e44be958afd851eb3ca
 test('npm CLI receives Unicode, multiline prompts and shell metacharacters literally', (t) => {
   const root = temporary(t);
   const script = path.join(root, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js');
