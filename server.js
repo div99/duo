@@ -9,7 +9,7 @@ const path = require('path');
 const os = require('os');
 const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
-const { childEnv, cliCommand, browserCommand, terminalCommand, pickerCommand, killTree, isInside, replaceFile } = require('./platform');
+const { childEnv, cliCommand, execGit, browserCommand, terminalCommand, pickerCommand, killTree, isInside, replaceFile } = require('./platform');
 
 const PORT = Number(process.env.DUO_PORT) || 4545;
 const HOST = '127.0.0.1';
@@ -1263,7 +1263,7 @@ function askImplementer(w) {
 }
 
 async function gitOut(args) {
-  return new Promise((r) => execFile('git', args, { cwd: state.project, windowsHide: true, env: childEnv(), maxBuffer: 8e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
+  return new Promise((r) => execGit(args, { cwd: state.project, windowsHide: true, env: childEnv(), maxBuffer: 8e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
 }
 const MAX_SNAPSHOT_FILES = 20000;
 async function gitSnapshot() {
@@ -1706,7 +1706,7 @@ async function finishWf(w) {
 
 // Commits only the files of the done message. Push only on an explicit click.
 function gitWrite(args) {
-  return new Promise((r) => execFile('git', ['--literal-pathspecs', ...args], { cwd: state.project, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 8e6, timeout: 60000 }, (e, out, err) => r({ ok: !e, out: String(out), err: str(err) || str(out) || (e && e.message) })));
+  return new Promise((r) => execGit(['--literal-pathspecs', ...args], { cwd: state.project, windowsHide: true, env: { ...childEnv(), GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 8e6, timeout: 60000 }, (e, out, err) => r({ ok: !e, out: String(out), err: str(err) || str(out) || (e && e.message) })));
 }
 // A password or token in a URL is never shown.
 const redact = (t) => String(t || '').replace(/\/\/[^/@\s]+@/g, '//');
@@ -2076,7 +2076,7 @@ const MAX_FILE_BYTES = 1e6;
 
 // Repository configuration must not run commands or write to the index while reading.
 function gitRead(args) {
-  return new Promise((r) => execFile('git', ['--literal-pathspecs', '-c', 'core.fsmonitor=false', ...args], { cwd: state.project, windowsHide: true, env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0' }, maxBuffer: 16e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
+  return new Promise((r) => execGit(['--literal-pathspecs', '-c', 'core.fsmonitor=false', ...args], { cwd: state.project, windowsHide: true, env: { ...childEnv(), GIT_OPTIONAL_LOCKS: '0' }, maxBuffer: 16e6, timeout: 15000 }, (e, out) => r(e ? null : out)));
 }
 const zList = (out) => String(out || '').split('\0').filter(Boolean);
 const DIFF_FLAGS = ['--relative', '--no-renames', '--no-ext-diff', '--no-textconv', '--no-color'];

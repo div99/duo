@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 
 function childEnv(base = process.env, platform = process.platform, home = os.homedir()) {
   const env = { ...base };
@@ -47,6 +47,23 @@ function cliCommand(bin, env, platform = process.platform) {
   throw error;
 }
 function isFile(file) { try { return fs.statSync(file).isFile(); } catch { return false; } }
+
+// libuv searches the child's cwd before PATH on Windows. A project may contain
+// its own git.exe, so resolve Git only in fully qualified PATH directories.
+function execGit(args, options, callback) {
+  if (process.platform !== 'win32') return execFile('git', args, options, callback);
+  const env = options.env || process.env;
+  const key = Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+  for (const raw of (env[key] || '').split(';')) {
+    const dir = raw.replace(/^"|"$/g, '');
+    // Accept drive-qualified paths or UNC paths with both server and share.
+    if (!/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+(?:[\\/]|$))/i.test(dir)) continue;
+    const file = path.win32.join(dir, 'git.exe');
+    if (isFile(file)) return execFile(file, args, options, callback);
+  }
+  const error = Object.assign(new Error('Cannot find git.exe on an absolute PATH'), { code: 'ENOENT' });
+  queueMicrotask(() => callback(error, '', ''));
+}
 
 function powershell(script, env = {}) {
   return {
@@ -121,4 +138,4 @@ function replaceFile(source, target, platform = process.platform) {
   }
 }
 
-module.exports = { childEnv, cliCommand, browserCommand, terminalCommand, pickerCommand, killTree, isInside, replaceFile };
+module.exports = { childEnv, cliCommand, execGit, browserCommand, terminalCommand, pickerCommand, killTree, isInside, replaceFile };
