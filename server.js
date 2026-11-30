@@ -753,6 +753,9 @@ function claudeActivity(name, input = {}) {
 
 // Errors: a key (text in the interface language) and optionally the raw process output.
 const NOT_FOUND = { cl: { key: 'notFoundCl' }, cx: { key: 'notFoundCx' } };
+// A CLI that is installed but not logged in fails with an authentication message.
+const AUTH_ERROR = /not logged in|please run \/login|run codex login|codex login|\blog ?in required|invalid (api key|authentication)|authentication[ _](failed|required|error)|\b401\b|unauthori[sz]ed|oauth token (has )?expired/i;
+const authError = (agent, error) => (error && (error.key === 'agentError' || error.key === 'exitCode') && AUTH_ERROR.test(error.raw || '')) ? { key: 'notLoggedIn', params: { a: agent }, raw: error.raw } : error;
 
 // Codex does not report the model in its output; it is only in its session log (read only).
 const CODEX_HOME = process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
@@ -959,6 +962,7 @@ function execCli(agent, prompt, write, hooks, images = []) {
       emitBusy();
       save();
       run.finish();
+      if (r.status === 'error') r = { ...r, error: authError(agent, r.error) };
       resolve({ ...r, texts, events, usage, usedSession: !!sid });
     };
 

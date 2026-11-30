@@ -346,6 +346,20 @@ async function setProject() {
     assert(since(s, start).some((m) => m.agent === 'cx' && m.errKey === 'exitCode'), 'the Codex error is shown');
   });
 
+  await test('Logged-out CLI → a clear "not logged in" message for both agents', async () => {
+    ctrl({ scenario: 'nologin' });
+    await reset();
+    const start = (await state()).messages.length;
+    await msg('Úloha pre oboch.', ['cl', 'cx']);
+    const s = await waitFor((s) => idle(s) && since(s, start).filter((m) => m.kind === 'agent' && m.status === 'error').length === 2 && s, 8000, 'errors');
+    for (const a of ['cl', 'cx']) {
+      const m = since(s, start).find((x) => x.agent === a && x.status === 'error');
+      eq(m.errKey, 'notLoggedIn', a + ' error key');
+      eq(m.errParams.a, a, a + ' param');
+    }
+    ctrl({ scenario: 'agree' });
+  });
+
   await test('6. Discussion without agreement: stop after 3 rounds and a summary', async () => {
     await reset();
     ctrl({ scenario: 'stuck' });

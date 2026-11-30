@@ -2,7 +2,7 @@
 'use strict';
 // Test stand-in for `claude` and `codex`. Prints sample JSON events.
 // Environment: DUO_FAKE_CTRL (JSON file {scenario, delay}) or DUO_FAKE_SCENARIO
-// (agree|converge|stuck|invalid|cxfail|nochange|ask|askfix|noblock|unfixed|nofix|skiphigh),
+// (agree|converge|stuck|invalid|cxfail|nologin|nochange|ask|askfix|noblock|unfixed|nofix|skiphigh),
 // DUO_FAKE_DELAY (ms), DUO_FAKE_LOG (file recording the calls).
 
 const fs = require('fs');
@@ -44,6 +44,12 @@ const role =
 
 if (process.env.DUO_FAKE_LOG) {
   fs.appendFileSync(process.env.DUO_FAKE_LOG, JSON.stringify({ tool, role, write, sid, args: args.slice(0, -1), prompt, cwd: process.cwd(), pid: process.pid }) + '\n');
+}
+
+if (scenario === 'nologin') {
+  if (tool === 'claude') { console.log(JSON.stringify({ type: 'result', subtype: 'success', is_error: true, result: 'Not logged in · Please run /login' })); process.exit(1); }
+  process.stderr.write('ERROR: 401 Unauthorized, please run codex login\n');
+  process.exit(1);
 }
 
 if (scenario === 'cxfail' && tool === 'codex' && role === 'author') {

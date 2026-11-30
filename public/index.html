@@ -415,6 +415,7 @@ const I18N = {
     err: {
       notFoundCl: 'Príkaz „claude“ sa nenašiel. Nainštaluj Claude Code a prihlás sa príkazom claude.',
       notFoundCx: 'Príkaz „codex“ sa nenašiel. Nainštaluj Codex CLI a prihlás sa príkazom codex login.',
+      notLoggedIn: (p) => `${N[p.a]} nie je prihlásený. Prihlás sa príkazom ${p.a === 'cl' ? 'claude (potom /login)' : 'codex login'} a skús to znova.`,
       spawnFail: 'Proces sa nepodarilo spustiť.', projectMissing: (p) => `Priečinok projektu už neexistuje: ${p.path}`, agentError: (p) => `${N[p.a]} skončil s chybou.`, exitCode: (p) => `${p.bin} skončil s kódom ${p.code}.`,
     },
     api: {
@@ -476,6 +477,7 @@ const I18N = {
     err: {
       notFoundCl: 'The command "claude" was not found. Install Claude Code and log in with the command claude.',
       notFoundCx: 'The command "codex" was not found. Install Codex CLI and log in with the command codex login.',
+      notLoggedIn: (p) => `${N[p.a]} is not logged in. Log in with ${p.a === 'cl' ? 'claude (then /login)' : 'codex login'} and try again.`,
       spawnFail: 'Could not start the process.', projectMissing: (p) => `The project folder no longer exists: ${p.path}`, agentError: (p) => `${N[p.a]} ended with an error.`, exitCode: (p) => `${p.bin} exited with code ${p.code}.`,
     },
     api: {
