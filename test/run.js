@@ -253,6 +253,24 @@ async function setProject() {
     assert(s.messages.find((m) => m.role === 'author').text.includes('<b>x</b>'), 'raw text');
   });
 
+  await test('5a. A discussion ends with the result: no implementer, no changes', async () => {
+    for (const [scenario, how, card] of [['converge', 'agreed', false], ['stuck', 'disputed', true]]) {
+      ctrl({ scenario, kind: 'discussion' });
+      await reset();
+      const start = (await state()).messages.length;
+      await msg('Je lepšie REST alebo GraphQL?', ['cl']);
+      await waitFor((s) => idle(s) && !s.wf.active && since(s, start).some((m) => m.kind === 'agent' && m.status === 'done'), 8000, 'answer');
+      await reviewBy('cx');
+      const s = await waitFor((s) => since(s, start).some((m) => m.key === 'discussionDone') && idle(s) && s, 12000, 'discussion end');
+      const ms = since(s, start);
+      assert(!ms.some((m) => m.kind === 'card' && m.ctype === 'decision'), 'no implementer choice');
+      eq(ms.some((m) => m.kind === 'card' && m.ctype === 'summary' && m.readonly), card, 'positions card only when disputed');
+      eq(ms.find((m) => m.key === 'discussionDone').params, { how }, 'result');
+      eq(s.wf.active, false, 'workflow closed');
+    }
+    ctrl({ scenario: 'agree', kind: undefined });
+  });
+
   await test('5b. Discussion with agreement after 1 round', async () => {
     ctrl({ scenario: 'converge' });
     await reset();
@@ -788,17 +806,17 @@ async function setProject() {
   });
 
   await test('A chat answer says whether it is a proposal, a question or an answer', async () => {
-    for (const kind of ['question', 'answer', 'proposal', 'nezmysel', undefined]) {
+    for (const kind of ['question', 'answer', 'proposal', 'discussion', 'nezmysel', undefined]) {
       ctrl({ scenario: 'agree', kind });
       await post('/api/new');
       const before = calls().length;
       await msg('Úloha.', ['cl']);
       const s = await waitFor(done(1), 8000, 'answer');
       const m = s.messages.find((x) => x.kind === 'agent');
-      eq(m.reply, ['question', 'answer', 'proposal'].includes(kind) ? kind : undefined, String(kind));
+      eq(m.reply, ['question', 'answer', 'proposal', 'discussion'].includes(kind) ? kind : undefined, String(kind));
       assert(!m.text.includes('```duo'), 'the block is not shown');
       eq(calls().slice(before).length, 1, 'no repair prompt');
-      assert(calls()[before].prompt.includes('"kind":"proposal|question|answer"'), 'the prompt asks for the kind');
+      assert(calls()[before].prompt.includes('"kind":"proposal|question|answer|discussion"'), 'the prompt asks for the kind');
     }
     ctrl({ scenario: 'agree' });
   });

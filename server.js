@@ -257,7 +257,7 @@ const FMT = {
   findings: '```duo\n{"findings":[{"id":"F1","severity":"high|medium|low","file":"...","line":0,"title":"...","text":"..."}]}\n```',
   triage: '```duo\n{"triage":[{"id":"F1","decision":"fix|ask|skip","reason":"...","question":"...","options":["...","..."]}]}\n```',
   status: '```duo\n{"status":"done|question","question":"...","options":["...","..."]}\n```',
-  reply: '```duo\n{"kind":"proposal|question|answer"}\n```',
+  reply: '```duo\n{"kind":"proposal|question|answer|discussion"}\n```',
 };
 
 function stripDuo(text) {
@@ -319,7 +319,7 @@ function parseDuo(text, kind) {
   }
   if (kind === 'reply') {
     const k = str(o.kind).toLowerCase();
-    return ['proposal', 'question', 'answer'].includes(k) ? { kind: k } : null;
+    return ['proposal', 'question', 'answer', 'discussion'].includes(k) ? { kind: k } : null;
   }
   if (kind === 'status') {
     const status = str(o.status).toLowerCase();
@@ -465,14 +465,14 @@ Nepíš svoju rolu ani nadpis typu „Návrh“. Píš po slovensky.
 
 Na úplný koniec odpovede pridaj blok:
 ${FMT.reply}
-"proposal" = návrh riešenia, ktorý sa dá hneď zrealizovať. "question" = kým sa do toho pustíš, potrebuješ odpoveď používateľa. "answer" = bežná odpoveď alebo rozhovor.`,
+"proposal" = návrh riešenia, ktorý sa dá hneď zrealizovať. "question" = kým sa do toho pustíš, potrebuješ odpoveď používateľa. "answer" = bežná odpoveď alebo rozhovor. "discussion" = otázka na názor, porovnanie alebo rozhodnutie, kde používateľ nechce meniť súbory; v odpovedi zaujmi jasné stanovisko, ktoré môže druhý agent posúdiť.`,
 
   review: ({ w, dual }) =>
     `Si v aplikácii DUO v roli POSUDZOVATEĽ. Agent ${NAME[w.author]} napísal tento návrh:
 ${quote(w.proposal)}
 ${earlierBlock(w, false)}${taskBlock(w, false)}${notesBlock(w, false)}${dual ? `\nK tej istej úlohe si predtým napísal aj vlastný návrh (máš ho v tejto konverzácii). Ak je tvoje riešenie v niečom lepšie, uveď to ako bod so statusom "disagree".\n` : ''}
 Posúď, či návrh spĺňa zadanie, a over ho v kóde projektu. Iba čítaj, nič nemeň. Buď stručný a konkrétny.
-Je to iba návrh a zmeny sa urobia až v ďalšom kroku. To, že ešte nie sú urobené, nie je chyba a neuvádzaj to ako bod.
+${w.discuss ? "Je to diskusia o názore alebo rozhodnutí, nie návrh zmeny kódu. Posudzuj, či je stanovisko vecne správne a dobre odôvodnené. Nič sa nebude implementovať." : "Je to iba návrh a zmeny sa urobia až v ďalšom kroku. To, že ešte nie sú urobené, nie je chyba a neuvádzaj to ako bod."}
 Rozdeľ posudok na body P1, P2, … Každý bod má krátky názov ("title").
 Pre každý bod daj "status": "agree", ak s danou časťou návrhu súhlasíš, alebo "disagree", ak ju spochybňuješ.
 Do "position" napíš krátke vysvetlenie. Pri nesúhlase napíš do "position" svoje riešenie a do "reason" jednu vetu, prečo: dôkaz z kódu alebo zo zadania (kedy by návrh zlyhal).
@@ -586,14 +586,14 @@ Do not state your role and do not use a heading like "Proposal". Write in Englis
 
 At the very end of the answer add the block:
 ${FMT.reply}
-"proposal" = a proposed solution that can be implemented right away. "question" = you need the user's answer before implementing. "answer" = an ordinary answer or conversation.`,
+"proposal" = a proposed solution that can be implemented right away. "question" = you need the user's answer before implementing. "answer" = an ordinary answer or conversation. "discussion" = a question of opinion, a comparison or a decision where the user does not want files changed; take a clear position in the answer that the other agent can assess.`,
 
   review: ({ w, dual }) =>
     `You are in the DUO app in the role REVIEWER. The agent ${NAME[w.author]} wrote this proposal:
 ${quote(w.proposal)}
 ${earlierBlock(w, true)}${taskBlock(w, true)}${notesBlock(w, true)}${dual ? `\nYou also wrote your own proposal for the same task earlier (it is in this conversation). If your solution is better in some way, give it as a point with the status "disagree".\n` : ''}
 Review whether the proposal fulfils the request and verify it against the project code. Only read – do not change anything. Be brief and specific.
-This is only a proposal; the code is written in a later step. That it is not implemented yet is not a problem and must not be a point.
+${w.discuss ? "This is a discussion of an opinion or a decision, not a proposal for a code change. Assess whether the position is factually correct and well reasoned. Nothing will be implemented." : "This is only a proposal; the code is written in a later step. That it is not implemented yet is not a problem and must not be a point."}
 Split the review into points P1, P2, … Each point has a short name ("title").
 For each point set "status": "agree" if you agree with that part of the proposal, or "disagree" if you dispute it.
 In "position" write a short explanation. When you disagree, write your solution in "position" and one sentence why in "reason": evidence from the code or the request (when the proposal would fail).
@@ -1117,7 +1117,7 @@ function clipTask(texts, max) {
 function reviewContext(m, A, R) {
   const end = state.messages.indexOf(m);
   let from = end;
-  const closes = (x) => x.kind === 'sys' && (x.key === 'done' || x.key === 'endedNoChange');
+  const closes = (x) => x.kind === 'sys' && (x.key === 'done' || x.key === 'endedNoChange' || x.key === 'discussionDone');
   while (from > 0 && !closes(state.messages[from - 1])) from--;
   const part = state.messages.slice(from, end);
   const asks = part.filter((x) => x.kind === 'user' && x.to.includes(A));
@@ -1171,7 +1171,7 @@ async function startFrom(id, direct) {
   const dual = state.messages.slice(u + 1, e).some((x) => x.kind === 'agent' && x.agent === R && x.role === '' && x.status === 'done' && str(x.text));
   retireOffer();
   const context = reviewContext(m, A, R);
-  state.wf = { id: newId(), direct, dual, step: 'proposal', author: A, reviewer: R, proposal: m.text, ...context, authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
+  state.wf = { id: newId(), direct, dual, discuss: !direct && m.reply === 'discussion', step: 'proposal', author: A, reviewer: R, proposal: m.text, ...context, authorMsg: m.id, points: [], round: 0, implementer: null, findings: [], triage: [], waiting: null, halted: false };
   if (direct) {
     m.role = 'author';
     upd(m);
@@ -1195,7 +1195,7 @@ async function startReview(tok, dual) {
   w.points = pts.map((p) => ({ id: p.id, title: p.title || p.id, open: p.status === 'disagree', pos: { [R]: p.position, [w.author]: '' }, why: { [R]: p.reason, [w.author]: '' }, final: p.status === 'agree' ? p.position : null }));
   save();
   const open = w.points.filter((p) => p.open);
-  if (!open.length) return askImplementer(w);
+  if (!open.length) return w.discuss ? endDiscussion(w, 'agreed') : askImplementer(w);
   await discussion(w, tok);
 }
 
@@ -1232,10 +1232,26 @@ async function discussion(w, tok) {
     }
     if (!openPts().length) {
       sys('agreeAfter', { r });
-      return askImplementer(w);
+      return w.discuss ? endDiscussion(w, 'agreed') : askImplementer(w);
     }
   }
+  if (w.discuss) return endDiscussion(w, 'disputed');
   showSummary(w);
+}
+
+// A discussion ends with the result only: nothing is implemented, so nobody has to decide.
+function endDiscussion(w, how) {
+  const open = w.points.filter((p) => p.open);
+  if (open.length) {
+    push({
+      kind: 'card', ctype: 'summary', readonly: true, n: open.length,
+      rows: open.map((p) => ({ id: p.id, title: p.title, cl: p.pos.cl || '', cx: p.pos.cx || '', clWhy: (p.why || {}).cl || '', cxWhy: (p.why || {}).cx || '', picked: null, answer: null })),
+    });
+  }
+  stopAuto();
+  state.wf = null;
+  emitWf();
+  sys('discussionDone', { how });
 }
 
 function showSummary(w) {

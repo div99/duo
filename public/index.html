@@ -409,7 +409,7 @@ const I18N = {
       agreeAfter: (p) => `Zhoda na všetkých bodoch po ${p.r} ${plSk(p.r, 'kole', 'kolách', 'kolách')}`,
       permission: (p) => `${N[p.a]} dostal povolenie upravovať súbory`,
       toReviewer: (p) => `${N[p.a]} prepnutý do roly code reviewer`,
-      done: () => 'Hotovo', stopped: () => 'Zastavené', endedNoChange: () => 'Postup ukončený bez zmien', resumed: () => 'Postup pokračuje', freshMemory: () => 'Agenti začali s čistou pamäťou',
+      done: () => 'Hotovo', stopped: () => 'Zastavené', endedNoChange: () => 'Postup ukončený bez zmien', discussionDone: (p) => (p.how === 'agreed' ? 'Diskusia skončila zhodou, nič sa nemení' : 'Diskusia skončila, nič sa nemení'), resumed: () => 'Postup pokračuje', freshMemory: () => 'Agenti začali s čistou pamäťou',
       projectChanged: (p) => `Projekt zmenený na ${p.path}`, internalError: (p) => `Vnútorná chyba: ${p.msg}`,
     },
     err: {
@@ -470,7 +470,7 @@ const I18N = {
       agreeAfter: (p) => `Agreement on all points after ${p.r} ${plEn(p.r, 'round', 'rounds')}`,
       permission: (p) => `${N[p.a]} got permission to edit files`,
       toReviewer: (p) => `${N[p.a]} switched to the code reviewer role`,
-      done: () => 'Done', stopped: () => 'Stopped', endedNoChange: () => 'Workflow ended without changes', resumed: () => 'The workflow continues', freshMemory: () => 'The agents started with a clean memory',
+      done: () => 'Done', stopped: () => 'Stopped', endedNoChange: () => 'Workflow ended without changes', discussionDone: (p) => (p.how === 'agreed' ? 'The discussion ended in agreement, nothing changes' : 'The discussion ended, nothing changes'), resumed: () => 'The workflow continues', freshMemory: () => 'The agents started with a clean memory',
       projectChanged: (p) => `Project changed to ${p.path}`, internalError: (p) => `Internal error: ${p.msg}`,
     },
     err: {
@@ -630,7 +630,7 @@ function reviewableIds() {
     let last = null;
     for (const m of S.msgs.values()) if (m.kind === 'agent' && m.agent === a) last = m;
     // No buttons under a question or an ordinary answer; the user replies with a message.
-    if (last && last.role === '' && last.status === 'done' && !last.err && String(last.text || '').trim() && (!last.reply || last.reply === 'proposal')) ids.add(last.id);
+    if (last && last.role === '' && last.status === 'done' && !last.err && String(last.text || '').trim() && (!last.reply || last.reply === 'proposal' || last.reply === 'discussion')) ids.add(last.id);
   }
   return ids;
 }
@@ -642,7 +642,7 @@ function refreshReviewButtons() {
     let row = el.querySelector('.next');
     if (ids.has(id) && !row) {
       const r = m.agent === 'cl' ? 'cx' : 'cl';
-      row = frag(`<div class="next"><button class="imbtn" type="button">${avatar(m.agent)}${esc(T().implementBtn)}</button><button class="rvbtn" type="button">${avatar(r)}${esc(T().reviewBtn(r))}</button></div>`);
+      row = frag(`<div class="next">${m.reply === 'discussion' ? '' : `<button class="imbtn" type="button">${avatar(m.agent)}${esc(T().implementBtn)}</button>`}<button class="rvbtn" type="button">${avatar(r)}${esc(T().reviewBtn(r))}</button></div>`);
       const buttons = [...row.children];
       buttons.forEach((b) => b.addEventListener('click', async () => {
         row.querySelector('.err')?.remove();
@@ -1081,16 +1081,16 @@ function updateCard(el, m) {
   } else if (m.ctype === 'summary') {
     // Choices stay local and can change; the implementer button sends all of them at once.
     const final = summaryFinal(m);
-    h = `<p><b>${esc(T().summary(m.n))}</b> ${esc(T().decide)}</p>`;
+    h = `<p><b>${esc(T().summary(m.n))}</b>${m.readonly ? '' : ' ' + esc(T().decide)}</p>`;
     h += `<table class="sum stack"><thead><tr><th>${esc(T().point)}</th><th>Claude</th><th>Codex</th></tr></thead><tbody>${m.rows.map((r) => `<tr><td data-l="${esc(T().point)}"><span class="pidc">${esc(r.id)}</span>${esc(r.title)}</td><td data-l="Claude">${esc(r.cl)}${whyHtml(r.clWhy)}</td><td data-l="Codex">${esc(r.cx)}${whyHtml(r.cxWhy)}</td></tr>`).join('')}</tbody></table>`;
-    for (const r of m.rows) {
+    for (const r of m.readonly ? [] : m.rows) {
       const done = final || !!r.picked;
       if (m.rows.length > 1) h += `<div class="lab">${esc(r.id)} ${esc(r.title)}</div>`;
       h += `<div class="btns" data-row="${esc(r.id)}">${AGENTS_UI.map((a) => `<button type="button" data-v="${a}"${done ? ' disabled' : ''}>${avatar(a)}${esc(T().asAgent(a))}</button>`).join('')}</div>`;
       h += `<div class="reply own"><input type="text" name="r-${esc(r.id)}" placeholder="${esc(T().ownDecision)}" aria-label="${esc(T().ownDecision)}"${done ? ' disabled' : ''} value="${esc(r.picked === 'own' ? r.answer : '')}"></div>`;
     }
     // A chat from an older version already has a separate implementer card.
-    if (m.implementer || !m.rows.every((r) => r.picked)) {
+    if (!m.readonly && (m.implementer || !m.rows.every((r) => r.picked))) {
       h += `<p class="who">${esc(T().whoImplements)}</p><div class="btns" data-impl>${AGENTS_UI.map((a) => `<button type="button" data-v="${a}"${m.implementer ? ' disabled' : ''}${m.implementer === a ? ' class="pick"' : ''}>${avatar(a)}${esc(N[a])}</button>`).join('')}</div>`;
       if (!final) h += `<div class="hint">${esc(T().decideAll)}</div>`;
     }
@@ -1114,7 +1114,7 @@ function updateCard(el, m) {
     el.append(err);
     return false;
   };
-  if (m.ctype === 'summary') return bindSummary(el, m, decide);
+  if (m.ctype === 'summary') return m.readonly ? undefined : bindSummary(el, m, decide);
   el.querySelectorAll('.btns button[data-v]').forEach((b) => {
     b.addEventListener('click', () => {
       const row = b.closest('.btns').dataset.row;
@@ -1574,7 +1574,7 @@ const appNotify = () => window.webkit && window.webkit.messageHandlers && window
 let wasBusy = false, idleTimer = 0;
 function attention() {
   const all = [...S.msgs.values()];
-  const waits = (m) => m.kind === 'card' && (m.ctype === 'summary' ? m.rows.some((r) => !r.picked) : ['decision', 'question', 'unchanged', 'blocked'].includes(m.ctype) && !m.picked);
+  const waits = (m) => m.kind === 'card' && (m.ctype === 'summary' ? !m.readonly && m.rows.some((r) => !r.picked) : ['decision', 'question', 'unchanged', 'blocked'].includes(m.ctype) && !m.picked);
   if (S.wf && S.wf.active && !S.wf.done && all.some(waits)) return T().nWaiting;
   let i = all.length - 1;
   while (i >= 0 && !(all[i].kind === 'agent' || (all[i].kind === 'sys' && all[i].key === 'done'))) i--;
